@@ -205,7 +205,7 @@ render();toast('Profile saved');box.close()
 }
 function readJSON(k,fallback){try{let v=JSON.parse(localStorage.getItem(k)||'null');return v&&typeof v==='object'?v:fallback}catch{return fallback}}
 function users(){return readJSON(USERS_KEY,{})}
-let currentUser=null,db={items:{},checks:{}},day=0,page=0,filter='',search=''
+let currentUser=null,db={items:{},checks:{}},day=0,page=0,filter='',search='',authMode='login'
 function loadDb(email){
 let saved=readJSON(dataKey(email),null)
 if(!saved&&email===Object.keys(users())[0])saved=readJSON('preppath',null)
@@ -218,27 +218,38 @@ function nameFromEmail(email){
 let raw=String(email||'').split('@')[0].replace(/[._-]+/g,' ').trim()
 return raw?raw.replace(/\b\w/g,c=>c.toUpperCase()):'User'
 }
-function renderAuth(err=''){
-authBox.hidden=false;sidebar.hidden=true;shell.hidden=true
+function renderAuth(mode='login',err=''){
+authMode=mode;authBox.hidden=false;sidebar.hidden=true;shell.hidden=true
+let signup=mode==='signup'
 authBox.innerHTML=`<div class=auth-art><div class=logo><svg viewBox="0 0 36 36"><rect width="36" height="36" rx="10" fill="#00795c"/><path d="M7 24L16 10H22L13 24ZM17 24L24 13L30 24Z" fill="white"/></svg>PrepPath</div><div class=auth-copy><div class=label>90-day placement roadmap</div><h1>Build consistency in Java, DSA &amp; SQL</h1><p>Track daily checklists, save code drafts, log mistakes and revisit weak topics in one calm workspace.</p></div><img src=hills.svg alt=""></div>
-<div class=auth-panel><div class=auth-card>
-<h2>Welcome to PrepPath</h2><p class=sub>Enter your email and password to continue.</p>
-<form onsubmit="submitAuth(event)" autocomplete=off>
+<div class=auth-panel><div class=auth-card><div class=auth-tabs><button type=button class="${!signup?'active':''}" onclick="renderAuth('login')">Log in</button><button type=button class="${signup?'active':''}" onclick="renderAuth('signup')">Sign up</button></div>
+<h2>${signup?'Create your account':'Welcome back'}</h2><p class=sub>${signup?'Sign up to start your 90-day plan.':'Log in to continue where you left off.'}</p>
+<form onsubmit="submitAuth(event,'${mode}')" autocomplete=off>${signup?`<label>Full name<input name=name type=text placeholder="Your name" required autocomplete=off value=""></label>`:''}
 <label>Email<input name=email type=email placeholder="you@example.com" required autocomplete=off value=""></label>
-<label>Password<input name=password type=password placeholder="Enter password" required autocomplete=new-password value=""></label>
+<label>Password<input name=password type=password placeholder="${signup?'At least 6 characters':'Enter password'}" required autocomplete=new-password value=""></label>
+${signup?`<label>Confirm password<input name=confirm type=password placeholder="Re-enter password" required autocomplete=new-password value=""></label>`:''}
 ${err?`<div class=auth-err role=alert>${esc(err)}</div>`:''}
-<button type=submit class=primary>Log in</button></form>
-<p class=auth-foot>Progress is stored locally in this browser.</p></div></div>`
+<button type=submit class=primary>${signup?'Create account & enter':'Log in'}</button></form>
+<p class=auth-note>${signup?'Already have an account? <button type=button onclick="renderAuth(\'login\')">Log in</button>':'New to PrepPath? <button type=button onclick="renderAuth(\'signup\')">Create an account</button>'}</p>
+<p class=auth-foot>Accounts and progress are stored locally in this browser.</p></div></div>`
 }
-async function submitAuth(e){
+async function submitAuth(e,mode='login'){
 e.preventDefault()
-let fd=new FormData(e.target),email=String(fd.get('email')||'').trim().toLowerCase(),pw=String(fd.get('password')||'')
-if(!email||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return renderAuth('Enter a valid email address.')
-if(!pw.trim())return renderAuth('Enter your password.')
+let fd=new FormData(e.target),name=String(fd.get('name')||'').trim(),email=String(fd.get('email')||'').trim().toLowerCase(),pw=String(fd.get('password')||''),confirmPw=String(fd.get('confirm')||'')
+if(!email||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return renderAuth(mode,'Enter a valid email address.')
+if(!pw.trim())return renderAuth(mode,'Enter your password.')
+if(mode==='signup'){
+if(name.length<2)return renderAuth(mode,'Please enter your name.')
+if(pw.length<6)return renderAuth(mode,'Password must be at least 6 characters.')
+if(pw!==confirmPw)return renderAuth(mode,'Passwords do not match.')
+}
 await hydrateFromIDB()
 let allUsers=users()
 if(!allUsers[email]){
-allUsers[email]={name:nameFromEmail(email),email,created:Date.now()}
+allUsers[email]={name:name||nameFromEmail(email),email,created:Date.now()}
+persistSet(USERS_KEY,JSON.stringify(allUsers))
+}else if(name){
+allUsers[email]={...allUsers[email],name}
 persistSet(USERS_KEY,JSON.stringify(allUsers))
 }
 enterApp(email)
