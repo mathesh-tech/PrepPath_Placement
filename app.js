@@ -205,7 +205,7 @@ render();toast('Profile saved');box.close()
 }
 function readJSON(k,fallback){try{let v=JSON.parse(localStorage.getItem(k)||'null');return v&&typeof v==='object'?v:fallback}catch{return fallback}}
 function users(){return readJSON(USERS_KEY,{})}
-let currentUser=null,db={items:{},checks:{}},day=0,page=0,filter='',search='',authMode='login'
+let currentUser=null,db={items:{},checks:{}},day=0,page=0,filter='',search=''
 function loadDb(email){
 let saved=readJSON(dataKey(email),null)
 if(!saved&&email===Object.keys(users())[0])saved=readJSON('preppath',null)
@@ -214,61 +214,39 @@ day=Number.isInteger(db.day)&&db.day>=0&&db.day<plan.length?db.day:0
 }
 function item(i){return db.items[i]??={s:0}}
 function save(){if(!currentUser)return;persistSet(dataKey(currentUser.email),JSON.stringify(db))}
-function djb2(raw){let h=5381;for(let c of raw)h=((h<<5)+h)^c.charCodeAt(0);return (h>>>0).toString(16)}
-async function hashPw(pw,salt,algo){
-let raw=salt+':'+pw
-if(algo!=='djb2'&&globalThis.crypto?.subtle){
-let buf=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(raw))
-return {hash:[...new Uint8Array(buf)].map(b=>b.toString(16).padStart(2,'0')).join(''),algo:'sha256'}
+function nameFromEmail(email){
+let raw=String(email||'').split('@')[0].replace(/[._-]+/g,' ').trim()
+return raw?raw.replace(/\b\w/g,c=>c.toUpperCase()):'User'
 }
-return {hash:djb2(raw),algo:'djb2'}
-}
-function makeSalt(){
-if(globalThis.crypto?.getRandomValues){let a=new Uint8Array(12);crypto.getRandomValues(a);return [...a].map(b=>b.toString(16).padStart(2,'0')).join('')}
-return Math.random().toString(36).slice(2)
-}
-function renderAuth(mode=authMode,err='',prefill={}){
-authMode=mode;authBox.hidden=false;sidebar.hidden=true;shell.hidden=true
-let signup=mode==='signup'
+function renderAuth(err=''){
+authBox.hidden=false;sidebar.hidden=true;shell.hidden=true
 authBox.innerHTML=`<div class=auth-art><div class=logo><svg viewBox="0 0 36 36"><rect width="36" height="36" rx="10" fill="#00795c"/><path d="M7 24L16 10H22L13 24ZM17 24L24 13L30 24Z" fill="white"/></svg>PrepPath</div><div class=auth-copy><div class=label>90-day placement roadmap</div><h1>Build consistency in Java, DSA &amp; SQL</h1><p>Track daily checklists, save code drafts, log mistakes and revisit weak topics in one calm workspace.</p></div><img src=hills.svg alt=""></div>
-<div class=auth-panel><div class=auth-card><div class=auth-tabs><button type=button class="${!signup?'active':''}" onclick="renderAuth('login')">Log in</button><button type=button class="${signup?'active':''}" onclick="renderAuth('signup')">Sign up</button></div>
-<h2>${signup?'Create your account':'Welcome back'}</h2><p class=sub>${signup?'Sign up to start your 90-day plan.':'Log in to continue where you left off.'}</p>
-<form onsubmit="submitAuth(event,'${mode}')">${signup?`<label>Full name<input name=name type=text placeholder="Your name" required value="${esc(prefill.name||'')}"></label>`:''}
-<label>Email<input name=email type=email placeholder="you@example.com" required autocomplete=email value="${esc(prefill.email||'')}"></label>
-<label>Password<input name=password type=password placeholder="${signup?'At least 6 characters':'Enter password'}" required autocomplete="${signup?'new-password':'current-password'}"></label>
-${signup?`<label>Confirm password<input name=confirm type=password placeholder="Re-enter password" required autocomplete=new-password></label>`:''}
-${err?`<div class=auth-err role=alert>${esc(err)}${prefill.showSignupBtn?` <button type=button class=link style="display:inline;margin-left:6px" onclick="renderAuth('signup','', {email:'${esc(prefill.email||'').replaceAll("'","&#39;")}'})">Create account</button>`:''}</div>`:''}
-<button type=submit class=primary>${signup?'Create account & enter':'Log in'}</button></form>
-<p class=auth-note>${signup?'Already have an account? <button type=button onclick="renderAuth(\'login\')">Log in</button>':'New to PrepPath? <button type=button onclick="renderAuth(\'signup\')">Create an account</button>'}</p>
-<p class=auth-foot>Accounts and progress are stored locally in this browser.</p></div></div>`
+<div class=auth-panel><div class=auth-card>
+<h2>Welcome to PrepPath</h2><p class=sub>Enter your email and password to continue.</p>
+<form onsubmit="submitAuth(event)" autocomplete=off>
+<label>Email<input name=email type=email placeholder="you@example.com" required autocomplete=off value=""></label>
+<label>Password<input name=password type=password placeholder="Enter password" required autocomplete=new-password value=""></label>
+${err?`<div class=auth-err role=alert>${esc(err)}</div>`:''}
+<button type=submit class=primary>Log in</button></form>
+<p class=auth-foot>Progress is stored locally in this browser.</p></div></div>`
 }
-async function submitAuth(e,mode){
+async function submitAuth(e){
 e.preventDefault()
-let fd=new FormData(e.target),name=String(fd.get('name')||'').trim(),email=String(fd.get('email')||'').trim().toLowerCase(),pw=String(fd.get('password')||''),confirmPw=String(fd.get('confirm')||'')
-if(!email||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return renderAuth(mode,'Enter a valid email address.',{name,email})
+let fd=new FormData(e.target),email=String(fd.get('email')||'').trim().toLowerCase(),pw=String(fd.get('password')||'')
+if(!email||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return renderAuth('Enter a valid email address.')
+if(!pw.trim())return renderAuth('Enter your password.')
 await hydrateFromIDB()
 let allUsers=users()
-if(mode==='signup'){
-if(name.length<2)return renderAuth(mode,'Please enter your name.',{name,email})
-if(pw.length<6)return renderAuth(mode,'Password must be at least 6 characters.',{name,email})
-if(pw!==confirmPw)return renderAuth(mode,'Passwords do not match.',{name,email})
-if(allUsers[email])return renderAuth(mode,'An account with this email already exists. Try logging in.',{name,email})
-let salt=makeSalt(),{hash,algo}=await hashPw(pw,salt)
-allUsers[email]={name,email,salt,hash,hashAlgo:algo,created:Date.now()}
+if(!allUsers[email]){
+allUsers[email]={name:nameFromEmail(email),email,created:Date.now()}
 persistSet(USERS_KEY,JSON.stringify(allUsers))
-enterApp(email)
-}else{
-let u=allUsers[email]
-if(!u)return renderAuth(mode,'No account found for this email in this browser. If you used a different browser/URL or cleared storage, sign up again.',{email,showSignupBtn:true})
-let {hash}=await hashPw(pw,u.salt,u.hashAlgo)
-if(hash!==u.hash&&djb2(u.salt+':'+pw)!==u.hash)return renderAuth(mode,'Incorrect password. Please try again.',{email})
-enterApp(email)
 }
+enterApp(email)
 }
 function enterApp(email){
 email=String(email||'').trim().toLowerCase()
 let u=users()[email]
-if(!u)return renderAuth('login')
+if(!u)return renderAuth()
 currentUser=u;persistSet(SESSION_KEY,email)
 applyAppearance(u)
 loadDb(email);page=0;filter=search='';menuOpen=false
@@ -279,7 +257,7 @@ function logout(){
 if(box.open)box.close()
 currentUser=null;menuOpen=false;persistRemove(SESSION_KEY)
 applyAppearance(null)
-renderAuth('login')
+renderAuth()
 }
 function go(p,d=day){page=p;day=d;db.day=d;save();filter=search='';render();scrollTo(0,0)}
 const phase=d=>['Learn & solve','Revisit & test','Timed practice'][Math.floor(d/30)],title=d=>d%30>=28?'Mixed mock '+(d%30-27):topics[Q[plan[d][0]].t]+(d%30===0?' & traversal':'')
@@ -333,10 +311,30 @@ box.onclose=render
 function settings(){delete box.dataset.modal;modal('Settings','<p>Signed in as <b>'+esc(currentUser?.name||'')+'</b> ('+esc(currentUser?.email||'')+'). Progress and code stay in this browser. Export a backup before switching devices or clearing browser data.</p><div class=row><button class=primary onclick="backup()">Export progress</button><button class=link onclick="openProfile(\'profile\')">Edit profile</button><button class=link onclick="logout()">Log out</button></div><label>Restore backup<input type=file accept=".json" onchange="restore(this)"></label><p>Starting again clears this account’s progress in this browser.</p><button class=link onclick="if(confirm(\'Clear all progress, notes and drafts?\')){db={items:{},checks:{}};box.close();go(0,0)}">Restart plan</button>')}
 function backup(){let url=URL.createObjectURL(new Blob([JSON.stringify(db)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='PrepPath.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
 async function restore(el){if(!el.files||!el.files[0])return;try{let b=JSON.parse(await el.files[0].text());if(!b||!b.items||typeof b.items!=='object'||Array.isArray(b.items)||!b.checks||typeof b.checks!=='object'||Array.isArray(b.checks)||!Number.isInteger(b.day??0)||!plan[b.day??0]||Object.values(b.items).some(x=>!x||![0,1,2].includes(x.s)))throw Error();if(confirm('Replace current progress with this backup?')){db=b;box.close();go(0,b.day??0)}}catch{alert('Choose a valid PrepPath backup.')}finally{el.value=''}}
+async function clearLegacyAccountsOnce(){
+const FLAG='preppath_cleared_v1'
+try{
+if(localStorage.getItem(FLAG))return
+localStorage.removeItem(USERS_KEY)
+localStorage.removeItem(SESSION_KEY)
+let d=await openIDB()
+if(d){
+await new Promise(resolve=>{
+try{
+let tx=d.transaction(IDB_STORE,'readwrite'),st=tx.objectStore(IDB_STORE)
+st.delete(USERS_KEY);st.delete(SESSION_KEY)
+tx.oncomplete=tx.onerror=()=>resolve()
+}catch{resolve()}
+})
+}
+localStorage.setItem(FLAG,'1')
+}catch{}
+}
 async function boot(){
+await clearLegacyAccountsOnce()
 try{await hydrateFromIDB()}catch{}
 try{navigator.storage?.persist?.()}catch{}
 let activeSession=(localStorage.getItem(SESSION_KEY)||'').trim().toLowerCase()
-if(activeSession&&users()[activeSession])enterApp(activeSession);else renderAuth('login')
+if(activeSession&&users()[activeSession])enterApp(activeSession);else renderAuth()
 }
 boot()
