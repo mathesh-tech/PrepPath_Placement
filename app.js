@@ -283,7 +283,14 @@ toast('Password updated successfully')
 }else{
 let u=allUsers[email]
 if(!u)return renderAuth(mode,'No account found for this email. Please sign up first.',{email,showSignupBtn:true})
-if(!u.hash)return renderAuth(mode,'No password is set for this email. Use Forgot password to set one.',{email})
+if(!u.hash){
+if(pw.length<6)return renderAuth(mode,'Password must be at least 6 characters.',{email})
+let salt=makeSalt(),{hash,algo}=await hashPw(pw,salt)
+allUsers[email]={...u,salt,hash,hashAlgo:algo,updated:Date.now()}
+persistSet(USERS_KEY,JSON.stringify(allUsers))
+enterApp(email)
+return toast('Password saved for this account')
+}
 let {hash}=await hashPw(pw,u.salt,u.hashAlgo)
 if(hash!==u.hash&&djb2(u.salt+':'+pw)!==u.hash)return renderAuth(mode,'Incorrect password. Please enter the correct password.',{email})
 enterApp(email)
