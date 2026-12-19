@@ -6,6 +6,60 @@ sidebar.querySelector('.foot:not(.logout)').insertAdjacentHTML('afterbegin',icon
 sidebar.querySelector('.logout').insertAdjacentHTML('afterbegin',icon(12))
 const pages=['Dashboard','90-day plan','Learning paths','Question bank','Infosys DSE','SQL practice','Revision','Mistake log'],statuses=['Not started','Practicing','Completed'],colors=['#e6eceb','#f6b64e','#008569']
 const USERS_KEY='preppath_users',SESSION_KEY='preppath_session',dataKey=email=>'preppath_data_'+email
+const IDB_NAME='preppath_store',IDB_STORE='kv'
+let _idbPromise=null
+function openIDB(){
+if(_idbPromise)return _idbPromise
+if(!globalThis.indexedDB)return Promise.resolve(null)
+_idbPromise=new Promise(resolve=>{
+try{
+let req=indexedDB.open(IDB_NAME,1)
+req.onupgradeneeded=()=>{let d=req.result;if(!d.objectStoreNames.contains(IDB_STORE))d.createObjectStore(IDB_STORE)}
+req.onsuccess=()=>resolve(req.result)
+req.onerror=()=>resolve(null)
+}catch{resolve(null)}
+})
+return _idbPromise
+}
+function persistSet(k,v){
+try{localStorage.setItem(k,v)}catch{try{toast('Browser storage full — export a backup')}catch{}}
+openIDB().then(d=>{if(!d)return;try{d.transaction(IDB_STORE,'readwrite').objectStore(IDB_STORE).put(v,k)}catch{}})
+}
+function persistRemove(k){
+try{localStorage.removeItem(k)}catch{}
+openIDB().then(d=>{if(!d)return;try{d.transaction(IDB_STORE,'readwrite').objectStore(IDB_STORE).delete(k)}catch{}})
+}
+async function hydrateFromIDB(){
+let d=await openIDB();if(!d)return
+let all=await new Promise(resolve=>{
+try{
+let tx=d.transaction(IDB_STORE,'readonly'),st=tx.objectStore(IDB_STORE)
+let ks=st.getAllKeys(),vs=st.getAll()
+tx.oncomplete=()=>{let out={};for(let i=0;i<ks.result.length;i++)out[ks.result[i]]=vs.result[i];resolve(out)}
+tx.onerror=()=>resolve({})
+}catch{resolve({})}
+})
+if(typeof all[USERS_KEY]==='string'){
+let idbUsers={};try{idbUsers=JSON.parse(all[USERS_KEY])||{}}catch{}
+let lsUsers=readJSON(USERS_KEY,{}),merged={...idbUsers,...lsUsers},changed=false
+for(let k of Object.keys(idbUsers))if(!lsUsers[k]){merged[k]=idbUsers[k];changed=true}
+if(changed||!localStorage.getItem(USERS_KEY)){try{localStorage.setItem(USERS_KEY,JSON.stringify(merged))}catch{}}
+}
+for(let [k,v] of Object.entries(all)){
+if(k!==USERS_KEY&&typeof v==='string'&&!localStorage.getItem(k)){try{localStorage.setItem(k,v)}catch{}}
+}
+// Mirror any localStorage-only data into IndexedDB
+try{
+let lsU=localStorage.getItem(USERS_KEY)
+if(lsU&&!all[USERS_KEY])persistSet(USERS_KEY,lsU)
+let lsS=localStorage.getItem(SESSION_KEY)
+if(lsS&&!all[SESSION_KEY])persistSet(SESSION_KEY,lsS)
+for(let i=0;i<localStorage.length;i++){
+let k=localStorage.key(i)
+if(k&&k.startsWith('preppath_data_')&&!all[k])persistSet(k,localStorage.getItem(k))
+}
+}catch{}
+}
 const ACCENTS={
 emerald:{label:'Emerald',main:'#00795c',dark:'#005d48',soft:'#e1f5ed',ring:'#d3eee3',dsoft:'#15382f',dring:'#1c473c'},
 ocean:{label:'Ocean',main:'#0b63ce',dark:'#084b9e',soft:'#e5f0ff',ring:'#cfe2ff',dsoft:'#142d4d',dring:'#1a3d66'},
@@ -49,7 +103,7 @@ if(!currentUser)return
 let allU=users(),email=currentUser.email
 allU[email]={...(allU[email]||currentUser),...patch}
 currentUser=allU[email]
-localStorage.setItem(USERS_KEY,JSON.stringify(allU))
+persistSet(USERS_KEY,JSON.stringify(allU))
 applyAppearance(currentUser)
 }
 function toast(msg){
@@ -159,14 +213,15 @@ db=saved&&saved.items&&typeof saved.items==='object'&&!Array.isArray(saved.items
 day=Number.isInteger(db.day)&&db.day>=0&&db.day<plan.length?db.day:0
 }
 function item(i){return db.items[i]??={s:0}}
-function save(){if(!currentUser)return;localStorage.setItem(dataKey(currentUser.email),JSON.stringify(db))}
-async function hashPw(pw,salt){
+function save(){if(!currentUser)return;persistSet(dataKey(currentUser.email),JSON.stringify(db))}
+function djb2(raw){let h=5381;for(let c of raw)h=((h<<5)+h)^c.charCodeAt(0);return (h>>>0).toString(16)}
+async function hashPw(pw,salt,algo){
 let raw=salt+':'+pw
-if(globalThis.crypto?.subtle){
+if(algo!=='djb2'&&globalThis.crypto?.subtle){
 let buf=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(raw))
-return [...new Uint8Array(buf)].map(b=>b.toString(16).padStart(2,'0')).join('')
+return {hash:[...new Uint8Array(buf)].map(b=>b.toString(16).padStart(2,'0')).join(''),algo:'sha256'}
 }
-let h=5381;for(let c of raw)h=((h<<5)+h)^c.charCodeAt(0);return (h>>>0).toString(16)
+return {hash:djb2(raw),algo:'djb2'}
 }
 function makeSalt(){
 if(globalThis.crypto?.getRandomValues){let a=new Uint8Array(12);crypto.getRandomValues(a);return [...a].map(b=>b.toString(16).padStart(2,'0')).join('')}
@@ -182,7 +237,7 @@ authBox.innerHTML=`<div class=auth-art><div class=logo><svg viewBox="0 0 36 36">
 <label>Email<input name=email type=email placeholder="you@example.com" required autocomplete=email value="${esc(prefill.email||'')}"></label>
 <label>Password<input name=password type=password placeholder="${signup?'At least 6 characters':'Enter password'}" required autocomplete="${signup?'new-password':'current-password'}"></label>
 ${signup?`<label>Confirm password<input name=confirm type=password placeholder="Re-enter password" required autocomplete=new-password></label>`:''}
-${err?`<div class=auth-err role=alert>${esc(err)}</div>`:''}
+${err?`<div class=auth-err role=alert>${esc(err)}${prefill.showSignupBtn?` <button type=button class=link style="display:inline;margin-left:6px" onclick="renderAuth('signup','', {email:'${esc(prefill.email||'').replaceAll("'","&#39;")}'})">Create account</button>`:''}</div>`:''}
 <button type=submit class=primary>${signup?'Create account & enter':'Log in'}</button></form>
 <p class=auth-note>${signup?'Already have an account? <button type=button onclick="renderAuth(\'login\')">Log in</button>':'New to PrepPath? <button type=button onclick="renderAuth(\'signup\')">Create an account</button>'}</p>
 <p class=auth-foot>Accounts and progress are stored locally in this browser.</p></div></div>`
@@ -191,28 +246,30 @@ async function submitAuth(e,mode){
 e.preventDefault()
 let fd=new FormData(e.target),name=String(fd.get('name')||'').trim(),email=String(fd.get('email')||'').trim().toLowerCase(),pw=String(fd.get('password')||''),confirmPw=String(fd.get('confirm')||'')
 if(!email||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return renderAuth(mode,'Enter a valid email address.',{name,email})
+await hydrateFromIDB()
 let allUsers=users()
 if(mode==='signup'){
 if(name.length<2)return renderAuth(mode,'Please enter your name.',{name,email})
 if(pw.length<6)return renderAuth(mode,'Password must be at least 6 characters.',{name,email})
 if(pw!==confirmPw)return renderAuth(mode,'Passwords do not match.',{name,email})
 if(allUsers[email])return renderAuth(mode,'An account with this email already exists. Try logging in.',{name,email})
-let salt=makeSalt(),hash=await hashPw(pw,salt)
-allUsers[email]={name,email,salt,hash,created:Date.now()}
-localStorage.setItem(USERS_KEY,JSON.stringify(allUsers))
+let salt=makeSalt(),{hash,algo}=await hashPw(pw,salt)
+allUsers[email]={name,email,salt,hash,hashAlgo:algo,created:Date.now()}
+persistSet(USERS_KEY,JSON.stringify(allUsers))
 enterApp(email)
 }else{
 let u=allUsers[email]
-if(!u)return renderAuth(mode,'No account found for that email. Sign up first.',{email})
-let hash=await hashPw(pw,u.salt)
-if(hash!==u.hash)return renderAuth(mode,'Incorrect password. Please try again.',{email})
+if(!u)return renderAuth(mode,'No account found for this email in this browser. If you used a different browser/URL or cleared storage, sign up again.',{email,showSignupBtn:true})
+let {hash}=await hashPw(pw,u.salt,u.hashAlgo)
+if(hash!==u.hash&&djb2(u.salt+':'+pw)!==u.hash)return renderAuth(mode,'Incorrect password. Please try again.',{email})
 enterApp(email)
 }
 }
 function enterApp(email){
+email=String(email||'').trim().toLowerCase()
 let u=users()[email]
 if(!u)return renderAuth('login')
-currentUser=u;localStorage.setItem(SESSION_KEY,email)
+currentUser=u;persistSet(SESSION_KEY,email)
 applyAppearance(u)
 loadDb(email);page=0;filter=search='';menuOpen=false
 authBox.hidden=true;sidebar.hidden=false;shell.hidden=false
@@ -220,7 +277,7 @@ render();scrollTo(0,0)
 }
 function logout(){
 if(box.open)box.close()
-currentUser=null;menuOpen=false;localStorage.removeItem(SESSION_KEY)
+currentUser=null;menuOpen=false;persistRemove(SESSION_KEY)
 applyAppearance(null)
 renderAuth('login')
 }
@@ -276,5 +333,10 @@ box.onclose=render
 function settings(){delete box.dataset.modal;modal('Settings','<p>Signed in as <b>'+esc(currentUser?.name||'')+'</b> ('+esc(currentUser?.email||'')+'). Progress and code stay in this browser. Export a backup before switching devices or clearing browser data.</p><div class=row><button class=primary onclick="backup()">Export progress</button><button class=link onclick="openProfile(\'profile\')">Edit profile</button><button class=link onclick="logout()">Log out</button></div><label>Restore backup<input type=file accept=".json" onchange="restore(this)"></label><p>Starting again clears this account’s progress in this browser.</p><button class=link onclick="if(confirm(\'Clear all progress, notes and drafts?\')){db={items:{},checks:{}};box.close();go(0,0)}">Restart plan</button>')}
 function backup(){let url=URL.createObjectURL(new Blob([JSON.stringify(db)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='PrepPath.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
 async function restore(el){if(!el.files||!el.files[0])return;try{let b=JSON.parse(await el.files[0].text());if(!b||!b.items||typeof b.items!=='object'||Array.isArray(b.items)||!b.checks||typeof b.checks!=='object'||Array.isArray(b.checks)||!Number.isInteger(b.day??0)||!plan[b.day??0]||Object.values(b.items).some(x=>!x||![0,1,2].includes(x.s)))throw Error();if(confirm('Replace current progress with this backup?')){db=b;box.close();go(0,b.day??0)}}catch{alert('Choose a valid PrepPath backup.')}finally{el.value=''}}
-let activeSession=localStorage.getItem(SESSION_KEY)
+async function boot(){
+try{await hydrateFromIDB()}catch{}
+try{navigator.storage?.persist?.()}catch{}
+let activeSession=(localStorage.getItem(SESSION_KEY)||'').trim().toLowerCase()
 if(activeSession&&users()[activeSession])enterApp(activeSession);else renderAuth('login')
+}
+boot()
