@@ -218,41 +218,76 @@ function nameFromEmail(email){
 let raw=String(email||'').split('@')[0].replace(/[._-]+/g,' ').trim()
 return raw?raw.replace(/\b\w/g,c=>c.toUpperCase()):'User'
 }
-function renderAuth(mode='login',err=''){
+function djb2(raw){let h=5381;for(let c of raw)h=((h<<5)+h)^c.charCodeAt(0);return (h>>>0).toString(16)}
+async function hashPw(pw,salt,algo){
+let raw=salt+':'+pw
+if(algo!=='djb2'&&globalThis.crypto?.subtle){
+let buf=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(raw))
+return {hash:[...new Uint8Array(buf)].map(b=>b.toString(16).padStart(2,'0')).join(''),algo:'sha256'}
+}
+return {hash:djb2(raw),algo:'djb2'}
+}
+function makeSalt(){
+if(globalThis.crypto?.getRandomValues){let a=new Uint8Array(12);crypto.getRandomValues(a);return [...a].map(b=>b.toString(16).padStart(2,'0')).join('')}
+return Math.random().toString(36).slice(2)
+}
+function goForgot(){
+let em=authBox.querySelector('input[name=email]')?.value||''
+renderAuth('forgot','',{email:em.trim()})
+}
+function renderAuth(mode='login',err='',prefill={}){
 authMode=mode;authBox.hidden=false;sidebar.hidden=true;shell.hidden=true
-let signup=mode==='signup'
+let signup=mode==='signup',forgot=mode==='forgot'
+let heading=forgot?'Reset password':signup?'Create your account':'Welcome back'
+let sub=forgot?'Enter your email and set a new password.':signup?'Sign up to start your 90-day plan.':'Log in to continue where you left off.'
+let btnText=forgot?'Update password & log in':signup?'Create account & enter':'Log in'
 authBox.innerHTML=`<div class=auth-art><div class=logo><svg viewBox="0 0 36 36"><rect width="36" height="36" rx="10" fill="#00795c"/><path d="M7 24L16 10H22L13 24ZM17 24L24 13L30 24Z" fill="white"/></svg>PrepPath</div><div class=auth-copy><div class=label>90-day placement roadmap</div><h1>Build consistency in Java, DSA &amp; SQL</h1><p>Track daily checklists, save code drafts, log mistakes and revisit weak topics in one calm workspace.</p></div><img src=hills.svg alt=""></div>
-<div class=auth-panel><div class=auth-card><div class=auth-tabs><button type=button class="${!signup?'active':''}" onclick="renderAuth('login')">Log in</button><button type=button class="${signup?'active':''}" onclick="renderAuth('signup')">Sign up</button></div>
-<h2>${signup?'Create your account':'Welcome back'}</h2><p class=sub>${signup?'Sign up to start your 90-day plan.':'Log in to continue where you left off.'}</p>
-<form onsubmit="submitAuth(event,'${mode}')" autocomplete=off>${signup?`<label>Full name<input name=name type=text placeholder="Your name" required autocomplete=off value=""></label>`:''}
-<label>Email<input name=email type=email placeholder="you@example.com" required autocomplete=off value=""></label>
-<label>Password<input name=password type=password placeholder="${signup?'At least 6 characters':'Enter password'}" required autocomplete=new-password value=""></label>
-${signup?`<label>Confirm password<input name=confirm type=password placeholder="Re-enter password" required autocomplete=new-password value=""></label>`:''}
-${err?`<div class=auth-err role=alert>${esc(err)}</div>`:''}
-<button type=submit class=primary>${signup?'Create account & enter':'Log in'}</button></form>
-<p class=auth-note>${signup?'Already have an account? <button type=button onclick="renderAuth(\'login\')">Log in</button>':'New to PrepPath? <button type=button onclick="renderAuth(\'signup\')">Create an account</button>'}</p>
+<div class=auth-panel><div class=auth-card><div class=auth-tabs><button type=button class="${mode==='login'?'active':''}" onclick="renderAuth('login')">Log in</button><button type=button class="${signup?'active':''}" onclick="renderAuth('signup')">Sign up</button></div>
+<h2>${heading}</h2><p class=sub>${sub}</p>
+<form onsubmit="submitAuth(event,'${mode}')" autocomplete=off>${signup?`<label>Full name<input name=name type=text placeholder="Your name" required autocomplete=off value="${esc(prefill.name||'')}"></label>`:''}
+<label>Email<input name=email type=email placeholder="you@example.com" required autocomplete=off value="${esc(prefill.email||'')}"></label>
+<label>${forgot?'New password':'Password'}<input name=password type=password placeholder="${signup||forgot?'At least 6 characters':'Enter password'}" required autocomplete=new-password value=""></label>
+${mode==='login'?'<div style="text-align:right;margin-top:6px"><button type=button class=link style="font-size:13px" onclick="goForgot()">Forgot password?</button></div>':''}
+${signup||forgot?`<label>${forgot?'Confirm new password':'Confirm password'}<input name=confirm type=password placeholder="${forgot?'Re-enter new password':'Re-enter password'}" required autocomplete=new-password value=""></label>`:''}
+${err?`<div class=auth-err role=alert>${esc(err)}${prefill.showSignupBtn?` <button type=button class=link style="display:inline;margin-left:6px" onclick="renderAuth('signup','',{email:'${esc(prefill.email||'').replaceAll("'","&#39;")}'})">Sign up</button>`:''}</div>`:''}
+<button type=submit class=primary>${btnText}</button></form>
+<p class=auth-note>${forgot?'Remembered your password? <button type=button onclick="renderAuth(\'login\')">Back to Log in</button>':signup?'Already have an account? <button type=button onclick="renderAuth(\'login\')">Log in</button>':'New to PrepPath? <button type=button onclick="renderAuth(\'signup\')">Create an account</button>'}</p>
 <p class=auth-foot>Accounts and progress are stored locally in this browser.</p></div></div>`
 }
 async function submitAuth(e,mode='login'){
 e.preventDefault()
 let fd=new FormData(e.target),name=String(fd.get('name')||'').trim(),email=String(fd.get('email')||'').trim().toLowerCase(),pw=String(fd.get('password')||''),confirmPw=String(fd.get('confirm')||'')
-if(!email||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return renderAuth(mode,'Enter a valid email address.')
-if(!pw.trim())return renderAuth(mode,'Enter your password.')
-if(mode==='signup'){
-if(name.length<2)return renderAuth(mode,'Please enter your name.')
-if(pw.length<6)return renderAuth(mode,'Password must be at least 6 characters.')
-if(pw!==confirmPw)return renderAuth(mode,'Passwords do not match.')
-}
+if(!email||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return renderAuth(mode,'Enter a valid email address.',{name,email})
+if(!pw)return renderAuth(mode,'Enter your password.',{name,email})
 await hydrateFromIDB()
 let allUsers=users()
-if(!allUsers[email]){
-allUsers[email]={name:name||nameFromEmail(email),email,created:Date.now()}
+if(mode==='signup'){
+if(name.length<2)return renderAuth(mode,'Please enter your name.',{name,email})
+if(pw.length<6)return renderAuth(mode,'Password must be at least 6 characters.',{name,email})
+if(pw!==confirmPw)return renderAuth(mode,'Passwords do not match.',{name,email})
+if(allUsers[email])return renderAuth(mode,'An account with this email already exists. Try logging in.',{email})
+let salt=makeSalt(),{hash,algo}=await hashPw(pw,salt)
+allUsers[email]={name,email,salt,hash,hashAlgo:algo,created:Date.now()}
 persistSet(USERS_KEY,JSON.stringify(allUsers))
-}else if(name){
-allUsers[email]={...allUsers[email],name}
-persistSet(USERS_KEY,JSON.stringify(allUsers))
-}
 enterApp(email)
+}else if(mode==='forgot'){
+if(pw.length<6)return renderAuth(mode,'New password must be at least 6 characters.',{email})
+if(pw!==confirmPw)return renderAuth(mode,'New passwords do not match.',{email})
+let u=allUsers[email]
+if(!u)return renderAuth(mode,'No account found for this email. Please sign up first.',{email,showSignupBtn:true})
+let salt=makeSalt(),{hash,algo}=await hashPw(pw,salt)
+allUsers[email]={...u,salt,hash,hashAlgo:algo,updated:Date.now()}
+persistSet(USERS_KEY,JSON.stringify(allUsers))
+enterApp(email)
+toast('Password updated successfully')
+}else{
+let u=allUsers[email]
+if(!u)return renderAuth(mode,'No account found for this email. Please sign up first.',{email,showSignupBtn:true})
+if(!u.hash)return renderAuth(mode,'No password is set for this email. Use Forgot password to set one.',{email})
+let {hash}=await hashPw(pw,u.salt,u.hashAlgo)
+if(hash!==u.hash&&djb2(u.salt+':'+pw)!==u.hash)return renderAuth(mode,'Incorrect password. Please enter the correct password.',{email})
+enterApp(email)
+}
 }
 function enterApp(email){
 email=String(email||'').trim().toLowerCase()
