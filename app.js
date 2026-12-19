@@ -347,10 +347,16 @@ const sqlSetup="CREATE TABLE Employees(id INTEGER,name TEXT,dept INTEGER,pay INT
 function modal(name,body){box.innerHTML='<div class=split><h2>'+name+'</h2><button class=close aria-label=Close onclick="box.close()">×</button></div>'+body;if(!box.open)box.showModal();box.scrollTop=0}
 box.addEventListener('close',()=>{delete box.dataset.modal})
 function edit(i,k,v){item(i)[k]=v;save()}
+function lcLink(i){
+let lc=typeof LC!=='undefined'&&LC[i]
+if(!lc)return''
+return `<a class=btn-soft style="margin-top:10px;text-decoration:none;border-color:#f59e0b66" target=_blank rel=noopener href="https://leetcode.com/problems/${esc(lc[1])}/">${icon(3)} Practice on LeetCode: <b>${esc(lc[0])}</b> ↗</a>`
+}
 function openQ(i,d=-1){
 let q=Q[i],x=item(i),sql=q.t==19,e=q.extra,starter=sql?sqlSetup+'\n-- Write your query here':java(q,false)
 let desc=sql?'Sample tables':e==='s'?'Enter one word.':e==='sb'?'Enter two words separated by a space.':'Enter n followed by n integers'+(e=='k'?' and then k':'')+'. Use 1–1,000 items with values between −1,000 and 1,000. Indices start at zero.'
 modal(q.name,`<p class=sub>${topics[q.t]} · ${sql?'SQLite':'Java with Scanner'} ${d>=0?'· '+phase(d):''}</p><div class=split>${select(i,d)}<button class=link onclick="this.textContent=item(${i}).weak?'Flag as weak':'Remove weak flag';edit(${i},'weak',!item(${i}).weak)">${x.weak?'Remove weak flag':'Flag as weak'}</button></div>
+${lcLink(i)}
 <p>${q.task}</p><small>${desc}</small><pre>${q.input}\n\nExpected output\n${q.out}</pre>
 <div class=split><h3>Your attempt</h3><button class=link onclick="copyAttempt(this)">Copy code</button></div>
 <textarea id=attempt aria-label="Your code" rows=10 spellcheck=false oninput="edit(${i},'draft'+${d},this.value)">${esc(x['draft'+d]??starter)}</textarea>
