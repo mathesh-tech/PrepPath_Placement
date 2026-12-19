@@ -1,7 +1,7 @@
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
-const types = new Map([['index.html','text/html'],['app.js','text/javascript'],['data.js','text/javascript'],['hills.svg','image/svg+xml']]);
+const types = new Map([['index.html','text/html'],['app.js','text/javascript'],['data.js','text/javascript'],['hills.svg','image/svg+xml'],['favicon.svg','image/svg+xml']]);
 http.createServer((req,res)=>{
   const name = req.url.split('?')[0].slice(1) || 'index.html';
   if(!types.has(name)) return res.writeHead(404).end();
