@@ -122,11 +122,13 @@ ${Object.entries(ACCENTS).map(([k,c])=>'<button type=button class="btn-soft" sty
 modal('Account & Profile',body)
 }
 function uploadAvatar(el){
-let f=el.files?.[0];if(!f)return
+let f=el.files?.[0];el.value='';if(!f)return
 if(!f.type.startsWith('image/'))return toast('Choose a valid image file')
 let reader=new FileReader()
+reader.onerror=()=>toast('Could not read that image file')
 reader.onload=()=>{
 let img=new Image()
+img.onerror=()=>toast('Could not load that image file')
 img.onload=()=>{
 let c=document.createElement('canvas'),sz=160;c.width=sz;c.height=sz
 let ctx=c.getContext('2d'),side=Math.min(img.width,img.height),sx=(img.width-side)/2,sy=(img.height-side)/2
@@ -153,7 +155,7 @@ let currentUser=null,db={items:{},checks:{}},day=0,page=0,filter='',search='',au
 function loadDb(email){
 let saved=readJSON(dataKey(email),null)
 if(!saved&&email===Object.keys(users())[0])saved=readJSON('preppath',null)
-db=saved&&typeof saved.items==='object'&&saved.checks&&typeof saved.checks==='object'?saved:{items:{},checks:{}}
+db=saved&&saved.items&&typeof saved.items==='object'&&!Array.isArray(saved.items)&&saved.checks&&typeof saved.checks==='object'&&!Array.isArray(saved.checks)?saved:{items:{},checks:{}}
 day=Number.isInteger(db.day)&&db.day>=0&&db.day<plan.length?db.day:0
 }
 function item(i){return db.items[i]??={s:0}}
@@ -249,7 +251,7 @@ if(page==2)html='<p>Follow the topics in order. Open a question to learn the pat
 if(page==3)html='<div class=card><div class="row wrap"><input placeholder="Search title or topic" value="'+esc(search)+'" oninput="search=this.value;document.querySelector(\'#results\').innerHTML=bank()"><select aria-label="Filter status" onchange="filter=this.value;render()"><option value="">All statuses</option>'+statuses.map((s,i)=>'<option value='+(i+1)+(filter==i+1?' selected':'')+'>'+s+'</option>').join('')+'</select></div><div id=results>'+bank()+'</div></div>'
 if(page==4)html='<div class=card><h2>Infosys Digital Specialist Engineer</h2><p>Start with sorting, trees and dynamic programming. A '+link('infosys-interview-experience-for-dse-3','candidate report')+' describes these topics. These practice sets are original and the timings are suggested.</p><p>For each mock, spend 10 minutes reading, 65 coding and 15 testing. Explain your complexity aloud and log failed cases.</p></div>'+group('Foundations',[6,15,23,25,30])+group('Mock 1 · 90 min',[10,24,31])+group('Mock 2 · 90 min',[13,28,33])+group('Repeated company questions',[3,20,32],'Maximum subarray appears in two Amazon reports — '+link('amazon-interview-experience-hyderabad-8-months-experienced','Hyderabad')+' and '+link('amazon-interview-experience-for-sde-1-30','SDE 1')+'. Also practise '+link('amazon-interview-experience-for-sde-1-off-campus','window maximum')+' and the simpler version of an '+link('infosys-bridge-program-power-programmer-interview-experience-wave-23','Infosys LIS variation')+'.')
 if(page==5)html='<div class=card><h2>SQL playground</h2><p>Use SQLite syntax. Write each query, predict the rows, then compare with the solution.</p><details><summary>Sample tables and setup script</summary><pre>'+schema+'\n\n'+sqlSetup+'</pre></details></div>'+group('Select, filter and sort',all.slice(34,39))+group('Aggregates and grouping',all.slice(39,42))+group('Joins and subqueries',all.slice(42,47))+group('Window functions',all.slice(47))
-if(page==6){let pending=all.filter(i=>item(i).review&&item(i).round<3).sort((a,b)=>due(a)-due(b));html='<div class=card><h2>Weak topics</h2><p>Flag questions during practice. Try them again without opening the hint.</p>'+rows(all.filter(i=>item(i).weak))+'</div><div class=card><h2>Spaced revision</h2><p>Review 1, 3 and 7 days after completion. Mark each review after solving again.</p>'+pending.map(i=>task(i)+'<div class=split><small>'+(due(i)<=Date.now()?'Due now':new Date(due(i)).toLocaleDateString())+'</small><button class=link onclick="item('+i+').round++;save();render()">Mark reviewed</button></div>').join('')+(!pending.length?'No scheduled reviews yet.':'')+'</div>'}
+if(page==6){let pending=all.filter(i=>item(i).review&&(item(i).round||0)<3).sort((a,b)=>due(a)-due(b));html='<div class=card><h2>Weak topics</h2><p>Flag questions during practice. Try them again without opening the hint.</p>'+rows(all.filter(i=>item(i).weak))+'</div><div class=card><h2>Spaced revision</h2><p>Review 1, 3 and 7 days after completion. Mark each review after solving again.</p>'+pending.map(i=>task(i)+'<div class=split><small>'+(due(i)<=Date.now()?'Due now':new Date(due(i)).toLocaleDateString())+'</small><button class=link onclick="item('+i+').round=(item('+i+').round||0)+1;save();render()">Mark reviewed</button></div>').join('')+(!pending.length?'No scheduled reviews yet.':'')+'</div>'}
 if(page==7)html='<div class=card><h2>Learn from mistakes</h2><p>Record the failing input, why it failed and how you fixed it inside each question.</p>'+all.filter(i=>item(i).note).map(i=>task(i)+'<pre>'+esc(item(i).note)+'</pre>').join('')+'<button class=link onclick="go(3)">Browse questions</button></div>'
 app.innerHTML='<header><h1>'+pages[page]+'</h1><div class=meta>'+icon(1)+new Date().toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',year:'numeric'})+'<div class=pwrap><button type=button class=avatar-btn aria-label="Account menu" aria-expanded="'+menuOpen+'" onclick="toggleMenu(event)">'+avatarHtml(currentUser)+'</button>'+profileMenuHtml()+'</div></div></header>'+html}
 const due=i=>item(i).review+[1,3,7][item(i).round||0]*86400000
@@ -272,7 +274,7 @@ modal(q.name,`<p class=sub>${topics[q.t]} · ${sql?'SQLite':'Java with Scanner'}
 async function copyAttempt(btn){let a=$('#attempt');a.select();try{await navigator.clipboard.writeText(a.value);btn.textContent='Copied'}catch{btn.textContent='Selected · press Ctrl+C'}}
 box.onclose=render
 function settings(){delete box.dataset.modal;modal('Settings','<p>Signed in as <b>'+esc(currentUser?.name||'')+'</b> ('+esc(currentUser?.email||'')+'). Progress and code stay in this browser. Export a backup before switching devices or clearing browser data.</p><div class=row><button class=primary onclick="backup()">Export progress</button><button class=link onclick="openProfile(\'profile\')">Edit profile</button><button class=link onclick="logout()">Log out</button></div><label>Restore backup<input type=file accept=".json" onchange="restore(this)"></label><p>Starting again clears this account’s progress in this browser.</p><button class=link onclick="if(confirm(\'Clear all progress, notes and drafts?\')){db={items:{},checks:{}};box.close();go(0,0)}">Restart plan</button>')}
-function backup(){let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(db)],{type:'application/json'}));a.download='PrepPath.json';a.click()}
-async function restore(el){if(!el.files||!el.files[0])return;try{let b=JSON.parse(await el.files[0].text());if(!b||!b.items||typeof b.items!=='object'||Array.isArray(b.items)||!b.checks||typeof b.checks!=='object'||Array.isArray(b.checks)||!Number.isInteger(b.day??0)||!plan[b.day??0]||Object.values(b.items).some(x=>!x||![0,1,2].includes(x.s)))throw Error();if(confirm('Replace current progress with this backup?')){db=b;box.close();go(0,b.day??0)}}catch{alert('Choose a valid PrepPath backup.')}}
+function backup(){let url=URL.createObjectURL(new Blob([JSON.stringify(db)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='PrepPath.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
+async function restore(el){if(!el.files||!el.files[0])return;try{let b=JSON.parse(await el.files[0].text());if(!b||!b.items||typeof b.items!=='object'||Array.isArray(b.items)||!b.checks||typeof b.checks!=='object'||Array.isArray(b.checks)||!Number.isInteger(b.day??0)||!plan[b.day??0]||Object.values(b.items).some(x=>!x||![0,1,2].includes(x.s)))throw Error();if(confirm('Replace current progress with this backup?')){db=b;box.close();go(0,b.day??0)}}catch{alert('Choose a valid PrepPath backup.')}finally{el.value=''}}
 let activeSession=localStorage.getItem(SESSION_KEY)
 if(activeSession&&users()[activeSession])enterApp(activeSession);else renderAuth('login')
