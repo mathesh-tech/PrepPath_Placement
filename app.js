@@ -1,0 +1,278 @@
+const $=s=>document.querySelector(s),app=$('#app'),box=$('dialog'),esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;')
+const paths=['M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z','M3 5h18v16H3zM7 3v4m10-4v4M3 10h18M7 14h2m4 0h2m-8 3h2','M3 4q5-2 9 1q4-3 9-1v16q-5-2-9 1q-4-3-9-1zM12 5v16','M8 7l-5 5 5 5m8-10 5 5-5 5M14 4l-4 16','M3 7h18v14H3zM8 7V4h8v3M3 12q9 4 18 0M12 12v3','M4 6a8 3 0 1 0 16 0a8 3 0 1 0-16 0v12a8 3 0 0 0 16 0V6M4 12a8 3 0 0 0 16 0','M3 5v6h6M3 11a9 9 0 1 1 2 7M12 7v6l4 2','M5 3h15v18H5zM3 8h4M3 16h4M10 8h6M10 12h4','M12 3a9 9 0 1 0 .01 0M12 7v5l3 2','M14 6l-6 6 6 6','M10 6l6 6-6 6','M9 4h6l1 3 3 1 2 5-3 2v4l-5 2-2-2-4 1-3-5 2-3-2-3 3-4 2 1zM9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0','M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9','M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z','M12 3a9 9 0 1 0 0 18c1.5 0 2.5-1 2.5-2.2 0-.6-.2-1.1-.6-1.5-.4-.4-.6-.9-.6-1.5 0-1.2 1-2.2 2.2-2.2H18a3 3 0 0 0 3-3c0-4.4-4-7.6-9-7.6z']
+function icon(i){return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[i]+'"/></svg>'}
+const authBox=$('#auth'),sidebar=$('#sidebar'),shell=$('#shell')
+sidebar.querySelector('.foot:not(.logout)').insertAdjacentHTML('afterbegin',icon(11))
+sidebar.querySelector('.logout').insertAdjacentHTML('afterbegin',icon(12))
+const pages=['Dashboard','90-day plan','Learning paths','Question bank','Infosys DSE','SQL practice','Revision','Mistake log'],statuses=['Not started','Practicing','Completed'],colors=['#e6eceb','#f6b64e','#008569']
+const USERS_KEY='preppath_users',SESSION_KEY='preppath_session',dataKey=email=>'preppath_data_'+email
+const ACCENTS={
+emerald:{label:'Emerald',main:'#00795c',dark:'#005d48',soft:'#e1f5ed',ring:'#d3eee3',dsoft:'#15382f',dring:'#1c473c'},
+ocean:{label:'Ocean',main:'#0b63ce',dark:'#084b9e',soft:'#e5f0ff',ring:'#cfe2ff',dsoft:'#142d4d',dring:'#1a3d66'},
+violet:{label:'Violet',main:'#6d4aff',dark:'#5230db',soft:'#eeeaff',ring:'#dfd8ff',dsoft:'#291f52',dring:'#37296e'},
+amber:{label:'Amber',main:'#b45309',dark:'#8f4007',soft:'#fef3c7',ring:'#fde68a',dsoft:'#3d2a11',dring:'#523815'},
+rose:{label:'Rose',main:'#be123c',dark:'#940d2f',soft:'#ffe4e6',ring:'#fecdd3',dsoft:'#401822',dring:'#57202e'}
+}
+const SOCIALS=[
+['github','GitHub','username or URL','https://github.com/'],
+['leetcode','LeetCode','username or URL','https://leetcode.com/u/'],
+['hackerrank','HackerRank','username or URL','https://www.hackerrank.com/profile/'],
+['linkedin','LinkedIn','username or URL','https://www.linkedin.com/in/'],
+['gfg','GeeksforGeeks','username or URL','https://www.geeksforgeeks.org/user/'],
+['website','Portfolio / Website','https://yoursite.com','']
+]
+const sysDark=matchMedia('(prefers-color-scheme: dark)')
+function effectiveTheme(u){let t=u?.theme||'light';return t==='system'?(sysDark.matches?'dark':'light'):t}
+function applyAppearance(u=currentUser){
+let th=effectiveTheme(u),ac=ACCENTS[u?.accent]||ACCENTS.emerald,r=document.documentElement
+r.dataset.theme=th
+r.style.setProperty('--accent',ac.main)
+r.style.setProperty('--accent-dark',ac.dark)
+r.style.setProperty('--accent-soft',th==='dark'?ac.dsoft:ac.soft)
+r.style.setProperty('--accent-ring',th==='dark'?ac.dring:ac.ring)
+}
+sysDark.addEventListener('change',()=>{if(currentUser?.theme==='system')applyAppearance()})
+function avatarHtml(u=currentUser){
+if(u?.avatar)return '<span class=avatar><img src="'+esc(u.avatar)+'" alt="'+esc(u.name||'Profile')+'"></span>'
+let ch=(u?.name||'M').trim().charAt(0).toUpperCase()||'M'
+return '<span class=avatar>'+esc(ch)+'</span>'
+}
+function normUrl(k,val){
+let v=String(val||'').trim();if(!v)return''
+if(/^https?:\/\//i.test(v))return v
+if(k==='website')return 'https://'+v
+let base=SOCIALS.find(s=>s[0]===k)?.[3]||''
+return base+encodeURIComponent(v.replace(/^@/,''))
+}
+function updateUser(patch){
+if(!currentUser)return
+let allU=users(),email=currentUser.email
+allU[email]={...(allU[email]||currentUser),...patch}
+currentUser=allU[email]
+localStorage.setItem(USERS_KEY,JSON.stringify(allU))
+applyAppearance(currentUser)
+}
+function toast(msg){
+let el=document.createElement('div');el.className='toast';el.textContent=msg;document.body.append(el)
+setTimeout(()=>el.remove(),2100)
+}
+let menuOpen=false
+function toggleMenu(e){
+e?.stopPropagation();menuOpen=!menuOpen
+let m=$('#pmenu'),b=$('.avatar-btn')
+if(m)m.hidden=!menuOpen;if(b)b.setAttribute('aria-expanded',menuOpen)
+}
+function closeMenu(){menuOpen=false;let m=$('#pmenu'),b=$('.avatar-btn');if(m)m.hidden=true;if(b)b.setAttribute('aria-expanded','false')}
+document.addEventListener('click',e=>{if(menuOpen&&!e.target.closest('.pwrap'))closeMenu()})
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&menuOpen)closeMenu()})
+function setTheme(mode){updateUser({theme:mode});render();if(box.open&&box.dataset.modal==='profile')openProfile('appearance')}
+function setAccent(key){updateUser({accent:key});render();if(box.open&&box.dataset.modal==='profile')openProfile('appearance')}
+function profileMenuHtml(){
+let u=currentUser||{},done=all.filter(i=>item(i).s==2).length,links=u.links||{}
+let chips=SOCIALS.filter(([k])=>links[k]).map(([k,label])=>'<a class=pm-chip target=_blank rel=noopener href="'+esc(normUrl(k,links[k]))+'">'+label+' ↗</a>').join('')
+let th=u.theme||'light',ac=u.accent||'emerald'
+return `<div id=pmenu class=pmenu ${menuOpen?'':'hidden'}>
+<div class=pm-head>${avatarHtml(u)}<div><strong>${esc(u.name||'User')}</strong><small>${esc(u.headline||u.email||'')}</small></div></div>
+<div class=pm-stats><div class=pm-stat><b>${done} / ${Q.length}</b>Solved</div><div class=pm-stat><b>Day ${day+1}</b>of 90</div></div>
+${chips?'<div class=pm-links>'+chips+'</div>':''}
+<div class=pm-sep></div>
+<div class=pm-sec><span class=pm-sec-t>Appearance</span>
+<div class=pm-modes>${[['light','Light'],['dark','Dark'],['system','Auto']].map(([m,l])=>'<button type=button class="'+(th===m?'on':'')+'" onclick="setTheme(\''+m+'\')">'+l+'</button>').join('')}</div>
+<div class=swatches>${Object.entries(ACCENTS).map(([k,c])=>'<button type=button aria-label="'+c.label+'" title="'+c.label+'" class="sw '+(ac===k?'on':'')+'" style="background:'+c.main+'" onclick="setAccent(\''+k+'\')"></button>').join('')}</div>
+</div>
+<div class=pm-sep></div>
+<button type=button class=pm-item onclick="closeMenu();openProfile('profile')">${icon(13)} Edit profile &amp; links</button>
+<button type=button class=pm-item onclick="closeMenu();openProfile('appearance')">${icon(14)} Color &amp; theme</button>
+<button type=button class=pm-item onclick="closeMenu();settings()">${icon(11)} Settings &amp; backup</button>
+<div class=pm-sep></div>
+<button type=button class="pm-item danger" onclick="closeMenu();logout()">${icon(12)} Log out</button>
+</div>`}
+function openProfile(tab='profile'){
+let u=currentUser||{},links=u.links||{},th=u.theme||'light',ac=u.accent||'emerald'
+box.dataset.modal='profile'
+let body=`<div class=p-tabs><button type=button class="${tab==='profile'?'on':''}" onclick="openProfile('profile')">Profile &amp; links</button><button type=button class="${tab==='appearance'?'on':''}" onclick="openProfile('appearance')">Color &amp; appearance</button></div>`
+if(tab==='profile'){
+body+=`<form onsubmit="saveProfile(event)">
+<div class=pic-row>${avatarHtml(u)}<div><strong>Profile picture</strong><div class=p-note>PNG, JPG or WebP. Automatically resized for fast local storage.</div>
+<div class=pic-actions><label class=btn-soft style="margin:0">Change photo<input type=file accept="image/*" hidden onchange="uploadAvatar(this)"></label>${u.avatar?'<button type=button class=btn-soft onclick="removeAvatar()">Remove</button>':''}</div></div></div>
+<div class=p-grid>
+<label>Full name<input name=name required value="${esc(u.name||'')}"></label>
+<label>College / Company<input name=org placeholder="e.g. ABC Engineering" value="${esc(u.org||'')}"></label>
+<label class=p-full>Headline / Bio<input name=headline placeholder="e.g. Final-year CS · Preparing for Infosys DSE" value="${esc(u.headline||'')}"></label>
+</div>
+<h3 style="margin:18px 0 2px">Coding &amp; social profiles</h3>
+<p class=p-note style="margin-bottom:4px">Enter a username or full profile URL. Saved links appear in your profile menu.</p>
+<div class=p-grid>
+${SOCIALS.map(([k,label,ph])=>'<label>'+label+'<input name="link_'+k+'" placeholder="'+ph+'" value="'+esc(links[k]||'')+'"></label>').join('')}
+</div>
+<div class=split style="margin-top:20px"><button type=submit class=primary>Save profile</button><button type=button class=link onclick="box.close()">Close</button></div></form>`
+}else{
+body+=`<h3 style="margin-bottom:4px">Theme mode</h3><p class=p-note>Choose how PrepPath looks across every page.</p>
+<div class=app-grid>
+<button type=button class="mode-card ${th==='light'?'on':''}" onclick="setTheme('light')">Light<small>Clean bright workspace</small></button>
+<button type=button class="mode-card ${th==='dark'?'on':''}" onclick="setTheme('dark')">Dark<small>Easy on the eyes at night</small></button>
+<button type=button class="mode-card ${th==='system'?'on':''}" onclick="setTheme('system')">Auto (System)<small>Matches your device</small></button>
+</div>
+<h3 style="margin:22px 0 4px">Accent color</h3><p class=p-note>Pick a highlight color for buttons, active tabs and progress indicators.</p>
+<div class=swatches style="margin-top:12px;gap:12px;flex-wrap:wrap">
+${Object.entries(ACCENTS).map(([k,c])=>'<button type=button class="btn-soft" style="'+(ac===k?'border-color:'+c.main+';color:'+c.main:'')+'" onclick="setAccent(\''+k+'\')"><span class="sw '+(ac===k?'on':'')+'" style="width:18px;height:18px;background:'+c.main+'"></span>'+c.label+'</button>').join('')}
+</div>
+<div class=split style="margin-top:22px"><span class=p-note>Changes are saved automatically.</span><button type=button class=primary onclick="box.close()">Done</button></div>`
+}
+modal('Account & Profile',body)
+}
+function uploadAvatar(el){
+let f=el.files?.[0];if(!f)return
+if(!f.type.startsWith('image/'))return toast('Choose a valid image file')
+let reader=new FileReader()
+reader.onload=()=>{
+let img=new Image()
+img.onload=()=>{
+let c=document.createElement('canvas'),sz=160;c.width=sz;c.height=sz
+let ctx=c.getContext('2d'),side=Math.min(img.width,img.height),sx=(img.width-side)/2,sy=(img.height-side)/2
+ctx.drawImage(img,sx,sy,side,side,0,0,sz,sz)
+updateUser({avatar:c.toDataURL('image/jpeg',0.86)})
+render();openProfile('profile');toast('Profile picture updated')
+}
+img.src=reader.result
+}
+reader.readAsDataURL(f)
+}
+function removeAvatar(){updateUser({avatar:''});render();openProfile('profile');toast('Profile picture removed')}
+function saveProfile(e){
+e.preventDefault()
+let fd=new FormData(e.target),name=String(fd.get('name')||'').trim()
+if(name.length<2)return toast('Please enter your name')
+let links={};for(let [k] of SOCIALS){let v=String(fd.get('link_'+k)||'').trim();if(v)links[k]=v}
+updateUser({name,org:String(fd.get('org')||'').trim(),headline:String(fd.get('headline')||'').trim(),links})
+render();toast('Profile saved');box.close()
+}
+function readJSON(k,fallback){try{let v=JSON.parse(localStorage.getItem(k)||'null');return v&&typeof v==='object'?v:fallback}catch{return fallback}}
+function users(){return readJSON(USERS_KEY,{})}
+let currentUser=null,db={items:{},checks:{}},day=0,page=0,filter='',search='',authMode='login'
+function loadDb(email){
+let saved=readJSON(dataKey(email),null)
+if(!saved&&email===Object.keys(users())[0])saved=readJSON('preppath',null)
+db=saved&&typeof saved.items==='object'&&saved.checks&&typeof saved.checks==='object'?saved:{items:{},checks:{}}
+day=Number.isInteger(db.day)&&db.day>=0&&db.day<plan.length?db.day:0
+}
+function item(i){return db.items[i]??={s:0}}
+function save(){if(!currentUser)return;localStorage.setItem(dataKey(currentUser.email),JSON.stringify(db))}
+async function hashPw(pw,salt){
+let raw=salt+':'+pw
+if(globalThis.crypto?.subtle){
+let buf=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(raw))
+return [...new Uint8Array(buf)].map(b=>b.toString(16).padStart(2,'0')).join('')
+}
+let h=5381;for(let c of raw)h=((h<<5)+h)^c.charCodeAt(0);return (h>>>0).toString(16)
+}
+function makeSalt(){
+if(globalThis.crypto?.getRandomValues){let a=new Uint8Array(12);crypto.getRandomValues(a);return [...a].map(b=>b.toString(16).padStart(2,'0')).join('')}
+return Math.random().toString(36).slice(2)
+}
+function renderAuth(mode=authMode,err='',prefill={}){
+authMode=mode;authBox.hidden=false;sidebar.hidden=true;shell.hidden=true
+let signup=mode==='signup'
+authBox.innerHTML=`<div class=auth-art><div class=logo><svg viewBox="0 0 36 36"><rect width="36" height="36" rx="10" fill="#00795c"/><path d="M7 24L16 10H22L13 24ZM17 24L24 13L30 24Z" fill="white"/></svg>PrepPath</div><div class=auth-copy><div class=label>90-day placement roadmap</div><h1>Build consistency in Java, DSA &amp; SQL</h1><p>Track daily checklists, save code drafts, log mistakes and revisit weak topics in one calm workspace.</p></div><img src=hills.svg alt=""></div>
+<div class=auth-panel><div class=auth-card><div class=auth-tabs><button type=button class="${!signup?'active':''}" onclick="renderAuth('login')">Log in</button><button type=button class="${signup?'active':''}" onclick="renderAuth('signup')">Sign up</button></div>
+<h2>${signup?'Create your account':'Welcome back'}</h2><p class=sub>${signup?'Sign up to start your 90-day plan.':'Log in to continue where you left off.'}</p>
+<form onsubmit="submitAuth(event,'${mode}')">${signup?`<label>Full name<input name=name type=text placeholder="Your name" required value="${esc(prefill.name||'')}"></label>`:''}
+<label>Email<input name=email type=email placeholder="you@example.com" required autocomplete=email value="${esc(prefill.email||'')}"></label>
+<label>Password<input name=password type=password placeholder="${signup?'At least 6 characters':'Enter password'}" required autocomplete="${signup?'new-password':'current-password'}"></label>
+${signup?`<label>Confirm password<input name=confirm type=password placeholder="Re-enter password" required autocomplete=new-password></label>`:''}
+${err?`<div class=auth-err role=alert>${esc(err)}</div>`:''}
+<button type=submit class=primary>${signup?'Create account & enter':'Log in'}</button></form>
+<p class=auth-note>${signup?'Already have an account? <button type=button onclick="renderAuth(\'login\')">Log in</button>':'New to PrepPath? <button type=button onclick="renderAuth(\'signup\')">Create an account</button>'}</p>
+<p class=auth-foot>Accounts and progress are stored locally in this browser.</p></div></div>`
+}
+async function submitAuth(e,mode){
+e.preventDefault()
+let fd=new FormData(e.target),name=String(fd.get('name')||'').trim(),email=String(fd.get('email')||'').trim().toLowerCase(),pw=String(fd.get('password')||''),confirmPw=String(fd.get('confirm')||'')
+if(!email||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return renderAuth(mode,'Enter a valid email address.',{name,email})
+let allUsers=users()
+if(mode==='signup'){
+if(name.length<2)return renderAuth(mode,'Please enter your name.',{name,email})
+if(pw.length<6)return renderAuth(mode,'Password must be at least 6 characters.',{name,email})
+if(pw!==confirmPw)return renderAuth(mode,'Passwords do not match.',{name,email})
+if(allUsers[email])return renderAuth(mode,'An account with this email already exists. Try logging in.',{name,email})
+let salt=makeSalt(),hash=await hashPw(pw,salt)
+allUsers[email]={name,email,salt,hash,created:Date.now()}
+localStorage.setItem(USERS_KEY,JSON.stringify(allUsers))
+enterApp(email)
+}else{
+let u=allUsers[email]
+if(!u)return renderAuth(mode,'No account found for that email. Sign up first.',{email})
+let hash=await hashPw(pw,u.salt)
+if(hash!==u.hash)return renderAuth(mode,'Incorrect password. Please try again.',{email})
+enterApp(email)
+}
+}
+function enterApp(email){
+let u=users()[email]
+if(!u)return renderAuth('login')
+currentUser=u;localStorage.setItem(SESSION_KEY,email)
+applyAppearance(u)
+loadDb(email);page=0;filter=search='';menuOpen=false
+authBox.hidden=true;sidebar.hidden=false;shell.hidden=false
+render();scrollTo(0,0)
+}
+function logout(){
+if(box.open)box.close()
+currentUser=null;menuOpen=false;localStorage.removeItem(SESSION_KEY)
+applyAppearance(null)
+renderAuth('login')
+}
+function go(p,d=day){page=p;day=d;db.day=d;save();filter=search='';render();scrollTo(0,0)}
+const phase=d=>['Learn & solve','Revisit & test','Timed practice'][Math.floor(d/30)],title=d=>d%30>=28?'Mixed mock '+(d%30-27):topics[Q[plan[d][0]].t]+(d%30===0?' & traversal':'')
+const key=(d,i)=>d+'-'+i,checked=(d,i)=>!!db.checks[key(d,i)],count=d=>plan[d].filter(i=>checked(d,i)).length,full=d=>count(d)==plan[d].length
+function status(i,v,d){let x=item(i),next=+v;if(d>=0)db.checks[key(d,i)]=next===2;if(next===2){if(x.s!==2||!x.review){x.review=Date.now();x.round=0}}else delete x.review;x.s=next;save();render()}
+function select(i,d){return '<select aria-label="Status for '+esc(Q[i].name)+'" class=s'+item(i).s+' onchange="status('+i+',this.value,'+d+')">'+statuses.map((s,j)=>'<option value='+j+(item(i).s==j?' selected':'')+'>'+s+'</option>').join('')+'</select>'}
+function task(i,d=-1){
+let q=Q[i],x=item(i),sql=q.t===19
+return '<article class=task>'+(d>=0?'<input type=checkbox aria-label="Complete '+esc(q.name)+'" '+(checked(d,i)?'checked':'')+' onchange="status('+i+',this.checked?2:1,'+d+')">':'')+'<button onclick="openQ('+i+','+d+')"><span class="tile '+(sql?'sql':'')+'">'+icon(sql?5:3)+'</span><span>'+q.name+'<small>'+ (sql?'SQL':'Java · '+topics[q.t])+(x.time?' · '+esc(x.time):'')+(x.weak?' · Weak':'')+'</small></span></button>'+select(i,d)+'</article>'}
+const rows=ids=>ids.map(i=>task(i)).join(''),all=Q.map((_,i)=>i)
+function dashboard(){
+let week=Math.floor(day/7),ids=plan[day],n=all.filter(i=>item(i).s==2).length,p=n/Q.length*100,m=all.filter(i=>item(i).s==1).length
+return `<div class=hero><img src=hills.svg alt=""><section><div class=label>Day ${String(day+1).padStart(2,'0')} of 90 &nbsp; · &nbsp; Month ${1+Math.floor(day/30)}</div><h2>${title(day)}</h2><div class=meta>${icon(2)} ${ids.length} questions &nbsp; · &nbsp; ${icon(8)} ${ids.length*30} min</div><button class=primary onclick="openQ(${ids.find(i=>!checked(day,i))??ids[0]},day)">${icon(3)} ${full(day)?'Review':count(day)?'Continue':'Start'} practice</button></section></div>
+<div class=card><div class=split><div class=row><h2>Week ${week+1}</h2><button aria-label="Previous week" class=square onclick="go(0,${week*7-7})" ${!week?'disabled':''}>${icon(9)}</button><button aria-label="Next week" class=square onclick="go(0,${week*7+7})" ${week==12?'disabled':''}>${icon(10)}</button></div><button class=link onclick="go(1)">View full plan</button></div><div class=week>${plan.map((_,d)=>Math.floor(d/7)==week?'<button class="'+(day==d?'chosen':'')+'" onclick="go(0,'+d+')">'+(full(d)?'✓':'<i class=circle></i>')+' Day '+(d+1)+'</button>':'').join('')}</div></div>
+<div class=grid><div class=card><div class=split><h2>${day===0?"Day 1":'Day '+(day+1)} checklist</h2><span class=pill>${count(day)} / ${ids.length} done</span></div><p class=sub>${phase(day)} · ${['Trace the sample before coding.','Add a boundary case and explain your fix.','Try each problem in 30 minutes without hints.'][Math.floor(day/30)]}</p>${ids.map(i=>task(i,day)).join('')}${full(day)&&day<89?'<button class=primary onclick="go(0,day+1)">Next day</button>':''}</div>
+<div class=card><h2>Overall progress</h2><div class=ring style="background:conic-gradient(var(--accent) ${p}%,#f6b64e 0 ${p+m/Q.length*100}%,var(--border) 0)"><div><b>${Math.round(p)}%</b><small>Completed</small></div></div>${[2,1,0].map(j=>'<div class="split stat"><span><i style="background:'+(j===2?'var(--accent)':j===0?'var(--border)':colors[j])+'"></i>'+statuses[j]+'</span><b>'+[Q.length-n-m,m,n][j]+'</b></div>').join('')}</div></div>`}
+function group(name,ids,desc=''){return '<details><summary>'+name+' · '+ids.filter(i=>item(i).s==2).length+' / '+ids.length+'</summary><p>'+desc+'</p>'+rows(ids)+'</details>'}
+function bank(){return rows(all.filter(i=>(!filter||item(i).s==filter-1)&&(Q[i].name+' '+topics[Q[i].t]).toLowerCase().includes(search.toLowerCase())))||'<p>No matches. Try another topic or status.</p>'}
+function link(slug,title){return '<a target=_blank rel=noopener href="https://www.geeksforgeeks.org/interview-experiences/'+slug+'/">'+title+'</a>'}
+function render(){
+$('nav').innerHTML=pages.map((v,i)=>(i==3||i==6?'<div class=label>'+(i==3?'Practice':'Review')+'</div>':'')+'<button class="'+(page==i?'active':'')+'" onclick="go('+i+')">'+icon(i)+v+'</button>').join('')
+let html=''
+if(!page)html=dashboard()
+if(page==1)html='<p>'+plan.filter((_,d)=>full(d)).length+' of 90 days completed. Choose any day to resume there.</p>'+[0,30,60].map(start=>'<details '+(day>=start&&day<start+30?'open':'')+'><summary>Month '+(1+start/30)+' · '+phase(start)+'</summary>'+plan.map((a,d)=>d>=start&&d<start+30?'<article class=task><button onclick="go(0,'+d+')">Day '+(d+1)+' · '+title(d)+(a.some(i=>i>=34)?' + SQL':'')+'</button><small>'+count(d)+' / '+a.length+'</small></article>':'').join('')+'</details>').join('')
+if(page==2)html='<p>Follow the topics in order. Open a question to learn the pattern and practise.</p>'+topics.map((t,j)=>group(t,all.filter(i=>Q[i].t==j),Q.find(x=>x.t==j).hint)).join('')
+if(page==3)html='<div class=card><div class="row wrap"><input placeholder="Search title or topic" value="'+esc(search)+'" oninput="search=this.value;document.querySelector(\'#results\').innerHTML=bank()"><select aria-label="Filter status" onchange="filter=this.value;render()"><option value="">All statuses</option>'+statuses.map((s,i)=>'<option value='+(i+1)+(filter==i+1?' selected':'')+'>'+s+'</option>').join('')+'</select></div><div id=results>'+bank()+'</div></div>'
+if(page==4)html='<div class=card><h2>Infosys Digital Specialist Engineer</h2><p>Start with sorting, trees and dynamic programming. A '+link('infosys-interview-experience-for-dse-3','candidate report')+' describes these topics. These practice sets are original and the timings are suggested.</p><p>For each mock, spend 10 minutes reading, 65 coding and 15 testing. Explain your complexity aloud and log failed cases.</p></div>'+group('Foundations',[6,15,23,25,30])+group('Mock 1 · 90 min',[10,24,31])+group('Mock 2 · 90 min',[13,28,33])+group('Repeated company questions',[3,20,32],'Maximum subarray appears in two Amazon reports — '+link('amazon-interview-experience-hyderabad-8-months-experienced','Hyderabad')+' and '+link('amazon-interview-experience-for-sde-1-30','SDE 1')+'. Also practise '+link('amazon-interview-experience-for-sde-1-off-campus','window maximum')+' and the simpler version of an '+link('infosys-bridge-program-power-programmer-interview-experience-wave-23','Infosys LIS variation')+'.')
+if(page==5)html='<div class=card><h2>SQL playground</h2><p>Use SQLite syntax. Write each query, predict the rows, then compare with the solution.</p><details><summary>Sample tables and setup script</summary><pre>'+schema+'\n\n'+sqlSetup+'</pre></details></div>'+group('Select, filter and sort',all.slice(34,39))+group('Aggregates and grouping',all.slice(39,42))+group('Joins and subqueries',all.slice(42,47))+group('Window functions',all.slice(47))
+if(page==6){let pending=all.filter(i=>item(i).review&&item(i).round<3).sort((a,b)=>due(a)-due(b));html='<div class=card><h2>Weak topics</h2><p>Flag questions during practice. Try them again without opening the hint.</p>'+rows(all.filter(i=>item(i).weak))+'</div><div class=card><h2>Spaced revision</h2><p>Review 1, 3 and 7 days after completion. Mark each review after solving again.</p>'+pending.map(i=>task(i)+'<div class=split><small>'+(due(i)<=Date.now()?'Due now':new Date(due(i)).toLocaleDateString())+'</small><button class=link onclick="item('+i+').round++;save();render()">Mark reviewed</button></div>').join('')+(!pending.length?'No scheduled reviews yet.':'')+'</div>'}
+if(page==7)html='<div class=card><h2>Learn from mistakes</h2><p>Record the failing input, why it failed and how you fixed it inside each question.</p>'+all.filter(i=>item(i).note).map(i=>task(i)+'<pre>'+esc(item(i).note)+'</pre>').join('')+'<button class=link onclick="go(3)">Browse questions</button></div>'
+app.innerHTML='<header><h1>'+pages[page]+'</h1><div class=meta>'+icon(1)+new Date().toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',year:'numeric'})+'<div class=pwrap><button type=button class=avatar-btn aria-label="Account menu" aria-expanded="'+menuOpen+'" onclick="toggleMenu(event)">'+avatarHtml(currentUser)+'</button>'+profileMenuHtml()+'</div></div></header>'+html}
+const due=i=>item(i).review+[1,3,7][item(i).round||0]*86400000
+const sqlSetup="CREATE TABLE Employees(id INTEGER,name TEXT,dept INTEGER,pay INTEGER);\nINSERT INTO Employees VALUES (1,'Ana',10,500),(2,'Ravi',20,700),(3,'Mia',10,600),(4,'Dev',NULL,700);\nCREATE TABLE Teams(id INTEGER,title TEXT);\nINSERT INTO Teams VALUES (10,'Data'),(20,'Web'),(30,'QA');"
+function modal(name,body){box.innerHTML='<div class=split><h2>'+name+'</h2><button class=close aria-label=Close onclick="box.close()">×</button></div>'+body;if(!box.open)box.showModal();box.scrollTop=0}
+box.addEventListener('close',()=>{delete box.dataset.modal})
+function edit(i,k,v){item(i)[k]=v;save()}
+function openQ(i,d=-1){
+let q=Q[i],x=item(i),sql=q.t==19,e=q.extra,starter=sql?sqlSetup+'\n-- Write your query here':java(q,false)
+let desc=sql?'Sample tables':e==='s'?'Enter one word.':e==='sb'?'Enter two words separated by a space.':'Enter n followed by n integers'+(e=='k'?' and then k':'')+'. Use 1–1,000 items with values between −1,000 and 1,000. Indices start at zero.'
+modal(q.name,`<p class=sub>${topics[q.t]} · ${sql?'SQLite':'Java with Scanner'} ${d>=0?'· '+phase(d):''}</p><div class=split>${select(i,d)}<button class=link onclick="this.textContent=item(${i}).weak?'Flag as weak':'Remove weak flag';edit(${i},'weak',!item(${i}).weak)">${x.weak?'Remove weak flag':'Flag as weak'}</button></div>
+<p>${q.task}</p><small>${desc}</small><pre>${q.input}\n\nExpected output\n${q.out}</pre>
+<div class=split><h3>Your attempt</h3><button class=link onclick="copyAttempt(this)">Copy code</button></div>
+<textarea id=attempt aria-label="Your code" rows=10 spellcheck=false oninput="edit(${i},'draft'+${d},this.value)">${esc(x['draft'+d]??starter)}</textarea>
+<small>Draft saved in this browser. Paste into a ${sql?'SQLite editor':'Java compiler'} to run.</small>
+<details><summary>Show hint</summary><p>${q.hint}</p><details><summary>Reveal solution</summary><pre>${esc(sql?q.code:java(q,true))}</pre>${sql?'Cost depends on indexes and the query plan. Try EXPLAIN QUERY PLAN before the query.':'Time · O('+q.time+') for the algorithm after input. Hash operations assume average case.'}</details></details>
+<label>${sql?'Query plan notes':'My time complexity'}<input placeholder="${sql?'Scan or index':'O(n)'}" value="${esc(x.time)}" oninput="edit(${i},'time',this.value)"></label>
+<label>Mistake log<textarea rows=3 placeholder="Failing input, cause and fix" oninput="edit(${i},'note',this.value)">${esc(x.note)}</textarea></label>
+<div class=split><button class=primary onclick="status(${i},2,${d});box.close()">Mark completed</button><button class=link onclick="box.close()">Save & close</button></div>`)}
+async function copyAttempt(btn){let a=$('#attempt');a.select();try{await navigator.clipboard.writeText(a.value);btn.textContent='Copied'}catch{btn.textContent='Selected · press Ctrl+C'}}
+box.onclose=render
+function settings(){delete box.dataset.modal;modal('Settings','<p>Signed in as <b>'+esc(currentUser?.name||'')+'</b> ('+esc(currentUser?.email||'')+'). Progress and code stay in this browser. Export a backup before switching devices or clearing browser data.</p><div class=row><button class=primary onclick="backup()">Export progress</button><button class=link onclick="openProfile(\'profile\')">Edit profile</button><button class=link onclick="logout()">Log out</button></div><label>Restore backup<input type=file accept=".json" onchange="restore(this)"></label><p>Starting again clears this account’s progress in this browser.</p><button class=link onclick="if(confirm(\'Clear all progress, notes and drafts?\')){db={items:{},checks:{}};box.close();go(0,0)}">Restart plan</button>')}
+function backup(){let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(db)],{type:'application/json'}));a.download='PrepPath.json';a.click()}
+async function restore(el){if(!el.files||!el.files[0])return;try{let b=JSON.parse(await el.files[0].text());if(!b||!b.items||typeof b.items!=='object'||Array.isArray(b.items)||!b.checks||typeof b.checks!=='object'||Array.isArray(b.checks)||!Number.isInteger(b.day??0)||!plan[b.day??0]||Object.values(b.items).some(x=>!x||![0,1,2].includes(x.s)))throw Error();if(confirm('Replace current progress with this backup?')){db=b;box.close();go(0,b.day??0)}}catch{alert('Choose a valid PrepPath backup.')}}
+let activeSession=localStorage.getItem(SESSION_KEY)
+if(activeSession&&users()[activeSession])enterApp(activeSession);else renderAuth('login')
