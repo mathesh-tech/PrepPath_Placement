@@ -98,16 +98,95 @@ if(k==='website')return 'https://'+v
 let base=SOCIALS.find(s=>s[0]===k)?.[3]||''
 return base+encodeURIComponent(v.replace(/^@/,''))
 }
-const cloudOn=()=>Boolean(globalThis.PPCloud?.enabled)
-let _cloudSaveTimer=null
+const cloudOn=()=>Boolean(globalThis.PPSupabase?.enabled)
+let _cloudSaveTimer=null,_syncState='idle',_syncError='',_dirtyDay=false,_dirtyItems=new Set(),_dirtyChecks=new Set(),_isFlushing=false,_bootDone=false,_authSub=null
+function setSyncState(state,err=''){
+_syncState=state;_syncError=err
+let el=$('#sync-badge')
+if(!el)return
+if(!cloudOn()){el.hidden=true;return}
+el.hidden=false
+if(state==='saving'){el.className='pill sync-pill saving';el.innerHTML='Saving…'}
+else if(state==='saved'){el.className='pill sync-pill saved';el.innerHTML='Synced'}
+else if(state==='error'){el.className='pill sync-pill err';el.innerHTML='<button type=button class=link style="color:inherit;font-size:12px" onclick="retryCloudSync()">Sync failed · Retry</button>';el.title=err||'Click to retry'}
+else if(state==='loading'){el.className='pill sync-pill saving';el.innerHTML='Syncing…'}
+else{el.className='pill sync-pill';el.innerHTML='Cloud'}
+}
+function syncBadgeHtml(){
+if(!cloudOn())return''
+if(_syncState==='saving')return '<span id=sync-badge class="pill sync-pill saving">Saving…</span>'
+if(_syncState==='saved')return '<span id=sync-badge class="pill sync-pill saved">Synced</span>'
+if(_syncState==='error')return '<span id=sync-badge class="pill sync-pill err" title="'+esc(_syncError)+'"><button type=button class=link style="color:inherit;font-size:12px" onclick="retryCloudSync()">Sync failed · Retry</button></span>'
+if(_syncState==='loading')return '<span id=sync-badge class="pill sync-pill saving">Syncing…</span>'
+return '<span id=sync-badge class="pill sync-pill">Cloud</span>'
+}
+function queueItemSync(i){
+if(!cloudOn()||!currentUser?.uid)return
+_dirtyItems.add(Number(i))
+scheduleCloudFlush()
+}
+function queueCheckSync(d,i){
+if(!cloudOn()||!currentUser?.uid)return
+_dirtyChecks.add(d+'-'+i)
+scheduleCloudFlush()
+}
+function queueDaySync(){
+if(!cloudOn()||!currentUser?.uid)return
+_dirtyDay=true
+scheduleCloudFlush()
+}
+function scheduleCloudFlush(ms=350){
+setSyncState('saving')
+clearTimeout(_cloudSaveTimer)
+_cloudSaveTimer=setTimeout(()=>flushCloudQueue(),ms)
+}
+async function flushCloudQueue(){
+if(!cloudOn()||!currentUser?.uid||_isFlushing)return
+if(!_dirtyDay&&!_dirtyItems.size&&!_dirtyChecks.size)return
+_isFlushing=true
+setSyncState('saving')
+let uid=currentUser.uid
+let doDay=_dirtyDay,itemIds=[..._dirtyItems],checkKeys=[..._dirtyChecks]
+try{
+if(doDay){await PPSupabase.saveStateDay(uid,db.day??day);_dirtyDay=false}
+for(let qIdx of itemIds){
+await PPSupabase.saveQuestionItem(uid,qIdx,db.items[qIdx]||{s:0})
+_dirtyItems.delete(qIdx)
+}
+for(let ck of checkKeys){
+let [dStr,qStr]=ck.split('-'),dIdx=Number(dStr),qIdx=Number(qStr)
+await PPSupabase.saveDailyCheck(uid,dIdx,qIdx,Boolean(db.checks[ck]))
+_dirtyChecks.delete(ck)
+}
+setSyncState('saved')
+}catch(err){
+setSyncState('error',PPSupabase.friendlyError(err))
+}finally{
+_isFlushing=false
+}
+}
+async function retryCloudSync(){
+if(!cloudOn()||!currentUser?.uid)return
+if(!_dirtyDay&&!_dirtyItems.size&&!_dirtyChecks.size){
+setSyncState('saving')
+try{
+await PPSupabase.saveFullSnapshot(currentUser.uid,{...db,day})
+setSyncState('saved');toast('Synced to Supabase')
+}catch(err){
+setSyncState('error',PPSupabase.friendlyError(err));toast('Sync failed — check connection')
+}
+return
+}
+await flushCloudQueue()
+if(_syncState==='saved')toast('Synced to Supabase')
+}
+window.addEventListener('online',()=>{if(cloudOn()&&currentUser?.uid&&(_dirtyDay||_dirtyItems.size||_dirtyChecks.size))flushCloudQueue()})
 function syncProfileToCloud(patch){
 if(!cloudOn()||!currentUser?.uid)return
-PPCloud.saveProfile(currentUser.uid,patch).catch(()=>{})
-}
-function syncProgressToCloud(){
-if(!cloudOn()||!currentUser?.uid)return
-clearTimeout(_cloudSaveTimer)
-_cloudSaveTimer=setTimeout(()=>PPCloud.saveProgress(currentUser.uid,db).catch(()=>{}),350)
+setSyncState('saving')
+PPSupabase.saveProfile(currentUser.uid,currentUser.email,patch)
+.then(()=>setSyncState('saved'))
+.catch(err=>{setSyncState('error',PPSupabase.friendlyError(err));toast('Profile save failed — retry in Settings')})
 }
 function updateUser(patch){
 if(!currentUser)return
@@ -225,7 +304,7 @@ db=saved&&saved.items&&typeof saved.items==='object'&&!Array.isArray(saved.items
 day=Number.isInteger(db.day)&&db.day>=0&&db.day<plan.length?db.day:0
 }
 function item(i){return db.items[i]??={s:0}}
-function save(){if(!currentUser)return;persistSet(dataKey(currentUser.email),JSON.stringify(db));syncProgressToCloud()}
+function save(){if(!currentUser)return;persistSet(dataKey(currentUser.email),JSON.stringify(db))}
 function nameFromEmail(email){
 let raw=String(email||'').split('@')[0].replace(/[._-]+/g,' ').trim()
 return raw?raw.replace(/\b\w/g,c=>c.toUpperCase()):'User'
@@ -247,66 +326,112 @@ function goForgot(){
 let em=authBox.querySelector('input[name=email]')?.value||''
 renderAuth('forgot','',{email:em.trim()})
 }
-function renderAuth(mode='login',err='',prefill={}){
+function renderAuth(mode='login',err='',prefill={},loading=false){
+let cloud=cloudOn()
+if(cloud&&mode==='signup')mode='login'
 authMode=mode;authBox.hidden=false;sidebar.hidden=true;shell.hidden=true
-let signup=mode==='signup',forgot=mode==='forgot',cloud=cloudOn()
-let heading=forgot?'Reset password':signup?'Create your account':'Welcome back'
-let sub=forgot?(cloud?'Enter your email to receive a password reset link.':'Enter your email and set a new password.'):signup?'Sign up to start your 90-day plan.':'Log in to continue where you left off.'
-let btnText=forgot?(cloud?'Send reset link':'Update password & log in'):signup?'Create account & enter':'Log in'
-let footText=cloud?'Accounts and progress sync across all your devices.':'Accounts and progress are stored locally in this browser.'
+let signup=mode==='signup',forgot=mode==='forgot',recover=mode==='recovery'
+let heading=recover?'Set new password':forgot?'Reset password':signup?'Create your account':'Welcome back'
+let sub=recover?'Enter a new password for your owner account.':forgot?(cloud?'Enter your owner email to receive a password reset link.':'Enter your email and set a new password.'):signup?'Sign up to start your 90-day plan.':(cloud?'Sign in with your owner account to sync across devices.':'Log in to continue where you left off.')
+let btnText=loading?'Please wait…':recover?'Update password':forgot?(cloud?'Send reset link':'Update password & log in'):signup?'Create account & enter':'Log in'
+let footText=cloud?'Owner-only access · Synced securely with Supabase.':'Accounts and progress are stored locally in this browser.'
+let showTabs=!cloud&&!recover
+let noteHtml=recover?'<button type=button onclick="renderAuth(\'login\')">Back to Log in</button>':forgot?'Remembered your password? <button type=button onclick="renderAuth(\'login\')">Back to Log in</button>':cloud?'Private owner workspace · Public registration disabled':signup?'Already have an account? <button type=button onclick="renderAuth(\'login\')">Log in</button>':'New to PrepPath? <button type=button onclick="renderAuth(\'signup\')">Create an account</button>'
 authBox.innerHTML=`<div class=auth-art><div class=logo><svg viewBox="0 0 36 36"><rect width="36" height="36" rx="10" fill="#00795c"/><path d="M7 24L16 10H22L13 24ZM17 24L24 13L30 24Z" fill="white"/></svg>PrepPath</div><div class=auth-copy><div class=label>90-day placement roadmap</div><h1>Build consistency in Java, DSA &amp; SQL</h1><p>Track daily checklists, save code drafts, log mistakes and revisit weak topics in one calm workspace.</p></div><img src=hills.svg alt=""></div>
-<div class=auth-panel><div class=auth-card><div class=auth-tabs><button type=button class="${mode==='login'?'active':''}" onclick="renderAuth('login')">Log in</button><button type=button class="${signup?'active':''}" onclick="renderAuth('signup')">Sign up</button></div>
+<div class=auth-panel><div class=auth-card>${showTabs?`<div class=auth-tabs><button type=button class="${mode==='login'?'active':''}" onclick="renderAuth('login')">Log in</button><button type=button class="${signup?'active':''}" onclick="renderAuth('signup')">Sign up</button></div>`:''}
 <h2>${heading}</h2><p class=sub>${sub}</p>
 <form onsubmit="submitAuth(event,'${mode}')" autocomplete=off>${signup?`<label>Full name<input name=name type=text placeholder="Your name" required autocomplete=off value="${esc(prefill.name||'')}"></label>`:''}
-<label>Email<input name=email type=email placeholder="you@example.com" required autocomplete=off value="${esc(prefill.email||'')}"></label>
-${forgot&&cloud?'':`<label>${forgot?'New password':'Password'}<input name=password type=password placeholder="${signup||forgot?'At least 6 characters':'Enter password'}" required autocomplete=new-password value=""></label>`}
+${recover?'':`<label>Email<input name=email type=email placeholder="you@example.com" required autocomplete=email value="${esc(prefill.email||'')}"></label>`}
+${forgot&&cloud?'':`<label>${forgot||recover?'New password':'Password'}<input name=password type=password placeholder="${signup||forgot||recover?'At least 6 characters':'Enter password'}" required autocomplete="${signup||forgot||recover?'new-password':'current-password'}" value=""></label>`}
 ${mode==='login'?'<div style="text-align:right;margin-top:6px"><button type=button class=link style="font-size:13px" onclick="goForgot()">Forgot password?</button></div>':''}
-${signup||(forgot&&!cloud)?`<label>${forgot?'Confirm new password':'Confirm password'}<input name=confirm type=password placeholder="${forgot?'Re-enter new password':'Re-enter password'}" required autocomplete=new-password value=""></label>`:''}
-${err?`<div class=auth-err role=alert>${esc(err)}${prefill.showSignupBtn?` <button type=button class=link style="display:inline;margin-left:6px" onclick="renderAuth('signup','',{email:'${esc(prefill.email||'').replaceAll("'","&#39;")}'})">Sign up</button>`:''}</div>`:''}
-<button type=submit class=primary>${btnText}</button></form>
-<p class=auth-note>${forgot?'Remembered your password? <button type=button onclick="renderAuth(\'login\')">Back to Log in</button>':signup?'Already have an account? <button type=button onclick="renderAuth(\'login\')">Log in</button>':'New to PrepPath? <button type=button onclick="renderAuth(\'signup\')">Create an account</button>'}</p>
+${signup||recover||(forgot&&!cloud)?`<label>${forgot||recover?'Confirm new password':'Confirm password'}<input name=confirm type=password placeholder="${forgot||recover?'Re-enter new password':'Re-enter password'}" required autocomplete=new-password value=""></label>`:''}
+${err?`<div class=auth-err role=alert>${esc(err)}${prefill.showSignupBtn&&!cloud?` <button type=button class=link style="display:inline;margin-left:6px" onclick="renderAuth('signup','',{email:'${esc(prefill.email||'').replaceAll("'","&#39;")}'})">Sign up</button>`:''}</div>`:''}
+${prefill.ok?`<div class=auth-ok role=status>${esc(prefill.ok)}</div>`:''}
+<button type=submit class=primary ${loading?'disabled':''}>${btnText}</button></form>
+<p class=auth-note>${noteHtml}</p>
 <p class=auth-foot>${footText}</p></div></div>`
 }
-async function enterCloudSession(uid,email,profile){
+async function enterCloudSession(uid,email){
 email=String(email||'').trim().toLowerCase()
+await hydrateFromIDB()
 let allUsers=users()
-let local=allUsers[email]||{}
-let merged={...local,...(profile||{}),uid,email,name:(profile?.name||local.name||nameFromEmail(email))}
+let localProfile=allUsers[email]||{}
+let localDb=readJSON(dataKey(email),null)
+if(!localDb)localDb=readJSON('preppath',null)
+let cloudProfile=null,cloudProgress={day:0,items:{},checks:{},hasCloudData:false}
+try{
+[cloudProfile,cloudProgress]=await Promise.all([
+PPSupabase.loadProfile(uid,email),
+PPSupabase.loadAllProgress(uid)
+])
+}catch(err){
+// Fall back to local cache if offline; surface error badge so user can retry
+setSyncState('error',PPSupabase.friendlyError(err))
+let merged={...localProfile,uid,email,name:(localProfile.name||nameFromEmail(email))}
 allUsers[email]=merged
 persistSet(USERS_KEY,JSON.stringify(allUsers))
-let cloudDb=null
-try{cloudDb=await PPCloud.loadProgress(uid)}catch{}
-if(cloudDb&&cloudDb.items&&typeof cloudDb.items==='object'&&!Array.isArray(cloudDb.items)&&cloudDb.checks&&typeof cloudDb.checks==='object'&&!Array.isArray(cloudDb.checks)){
-persistSet(dataKey(email),JSON.stringify(cloudDb))
+enterApp(email)
+toast('Offline mode — showing cached progress')
+return
 }
+// Safely migrate localStorage data ONLY when cloud has no records yet (never overwrites cloud with empty local data)
+try{
+let mig=await PPSupabase.migrateLocalIfNeeded(uid,email,localProfile,localDb,{profile:cloudProfile,progress:cloudProgress})
+if(mig.migratedProfile)cloudProfile=await PPSupabase.loadProfile(uid,email)
+if(mig.migratedProgress){
+cloudProgress=await PPSupabase.loadAllProgress(uid)
+toast('Local progress migrated to Supabase')
+}
+}catch(err){
+setSyncState('error',PPSupabase.friendlyError(err))
+}
+let merged={...localProfile,...(cloudProfile||{}),uid,email,name:(cloudProfile?.name||localProfile.name||nameFromEmail(email))}
+allUsers[email]=merged
+persistSet(USERS_KEY,JSON.stringify(allUsers))
+if(cloudProgress.hasCloudData){
+persistSet(dataKey(email),JSON.stringify({day:cloudProgress.day,items:cloudProgress.items,checks:cloudProgress.checks}))
+}
+setSyncState('saved')
 enterApp(email)
 }
 async function submitAuth(e,mode='login'){
 e.preventDefault()
 let fd=new FormData(e.target),name=String(fd.get('name')||'').trim(),email=String(fd.get('email')||'').trim().toLowerCase(),pw=String(fd.get('password')||''),confirmPw=String(fd.get('confirm')||'')
-if(!email||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return renderAuth(mode,'Enter a valid email address.',{name,email})
 if(cloudOn()){
+if(mode==='recovery'){
+if(pw.length<6)return renderAuth('recovery','New password must be at least 6 characters.')
+if(pw!==confirmPw)return renderAuth('recovery','New passwords do not match.')
+renderAuth('recovery','',{},true)
 try{
-if(mode==='forgot'){
-await PPCloud.resetPassword(email)
-toast('Password reset email sent')
-return renderAuth('login','',{email})
-}
-if(!pw)return renderAuth(mode,'Enter your password.',{name,email})
-if(mode==='signup'){
-if(name.length<2)return renderAuth(mode,'Please enter your name.',{name,email})
-if(pw.length<6)return renderAuth(mode,'Password must be at least 6 characters.',{name,email})
-if(pw!==confirmPw)return renderAuth(mode,'Passwords do not match.',{name,email})
-let res=await PPCloud.signUp(name,email,pw)
-return await enterCloudSession(res.uid,email,res.profile)
-}else{
-let res=await PPCloud.signIn(email,pw)
-return await enterCloudSession(res.uid,res.email||email,res.profile)
-}
+await PPSupabase.updatePassword(pw)
+let sess=await PPSupabase.getSession()
+toast('Password updated successfully')
+if(sess?.user)return await enterCloudSession(sess.user.id,sess.user.email)
+return renderAuth('login','',{ok:'Password updated. You can now log in.'})
 }catch(err){
-return renderAuth(mode,PPCloud.friendlyError(err),{name,email,showSignupBtn:err?.code==='auth/user-not-found'})
+return renderAuth('recovery',PPSupabase.friendlyError(err))
 }
 }
+if(!email||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return renderAuth(mode,'Enter a valid email address.',{email})
+if(mode==='forgot'){
+renderAuth('forgot','',{email},true)
+try{
+await PPSupabase.resetPassword(email)
+return renderAuth('login','',{email,ok:'Password reset email sent. Check your inbox.'})
+}catch(err){
+return renderAuth('forgot',PPSupabase.friendlyError(err),{email})
+}
+}
+if(!pw)return renderAuth('login','Enter your password.',{email})
+renderAuth('login','',{email},true)
+try{
+let data=await PPSupabase.signIn(email,pw)
+return await enterCloudSession(data.user.id,data.user.email||email)
+}catch(err){
+return renderAuth('login',PPSupabase.friendlyError(err),{email})
+}
+}
+if(!email||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return renderAuth(mode,'Enter a valid email address.',{name,email})
 if(!pw)return renderAuth(mode,'Enter your password.',{name,email})
 await hydrateFromIDB()
 let allUsers=users()
@@ -355,17 +480,19 @@ loadDb(email);page=0;filter=search='';menuOpen=false
 authBox.hidden=true;sidebar.hidden=false;shell.hidden=false
 render();scrollTo(0,0)
 }
-function logout(){
+async function logout(){
 if(box.open)box.close()
-if(cloudOn())PPCloud.signOut().catch(()=>{})
+if(cloudOn()){try{await PPSupabase.signOut()}catch{}}
+clearTimeout(_cloudSaveTimer)
+_dirtyDay=false;_dirtyItems.clear();_dirtyChecks.clear()
 currentUser=null;menuOpen=false;persistRemove(SESSION_KEY)
 applyAppearance(null)
 renderAuth()
 }
-function go(p,d=day){page=p;day=d;db.day=d;save();filter=search='';render();scrollTo(0,0)}
+function go(p,d=day){let changed=d!==day;page=p;day=d;db.day=d;save();if(changed)queueDaySync();filter=search='';render();scrollTo(0,0)}
 const phase=d=>['Learn & solve','Revisit & test','Timed practice'][Math.floor(d/30)],title=d=>d%30>=28?'Mixed mock '+(d%30-27):topics[Q[plan[d][0]].t]+(d%30===0?' & traversal':'')
 const key=(d,i)=>d+'-'+i,checked=(d,i)=>!!db.checks[key(d,i)],count=d=>plan[d].filter(i=>checked(d,i)).length,full=d=>count(d)==plan[d].length
-function status(i,v,d){let x=item(i),next=+v;if(d>=0)db.checks[key(d,i)]=next===2;if(next===2){if(x.s!==2||!x.review){x.review=Date.now();x.round=0}}else delete x.review;x.s=next;save();render()}
+function status(i,v,d){let x=item(i),next=+v;if(d>=0){db.checks[key(d,i)]=next===2;queueCheckSync(d,i)}if(next===2){if(x.s!==2||!x.review){x.review=Date.now();x.round=0}}else delete x.review;x.s=next;save();queueItemSync(i);render()}
 function select(i,d){return '<select aria-label="Status for '+esc(Q[i].name)+'" class=s'+item(i).s+' onchange="status('+i+',this.value,'+d+')">'+statuses.map((s,j)=>'<option value='+j+(item(i).s==j?' selected':'')+'>'+s+'</option>').join('')+'</select>'}
 function task(i,d=-1){
 let q=Q[i],x=item(i),sql=q.t===19
@@ -389,14 +516,14 @@ if(page==2)html='<p>Follow the topics in order. Open a question to learn the pat
 if(page==3)html='<div class=card><div class="row wrap"><input placeholder="Search title or topic" value="'+esc(search)+'" oninput="search=this.value;document.querySelector(\'#results\').innerHTML=bank()"><select aria-label="Filter status" onchange="filter=this.value;render()"><option value="">All statuses</option>'+statuses.map((s,i)=>'<option value='+(i+1)+(filter==i+1?' selected':'')+'>'+s+'</option>').join('')+'</select></div><div id=results>'+bank()+'</div></div>'
 if(page==4)html='<div class=card><h2>Infosys Digital Specialist Engineer</h2><p>Start with sorting, trees and dynamic programming. A '+link('infosys-interview-experience-for-dse-3','candidate report')+' describes these topics. These practice sets are original and the timings are suggested.</p><p>For each mock, spend 10 minutes reading, 65 coding and 15 testing. Explain your complexity aloud and log failed cases.</p></div>'+group('Foundations',[6,15,23,25,30])+group('Mock 1 · 90 min',[10,24,31])+group('Mock 2 · 90 min',[13,28,33])+group('Repeated company questions',[3,20,32],'Maximum subarray appears in two Amazon reports — '+link('amazon-interview-experience-hyderabad-8-months-experienced','Hyderabad')+' and '+link('amazon-interview-experience-for-sde-1-30','SDE 1')+'. Also practise '+link('amazon-interview-experience-for-sde-1-off-campus','window maximum')+' and the simpler version of an '+link('infosys-bridge-program-power-programmer-interview-experience-wave-23','Infosys LIS variation')+'.')
 if(page==5)html='<div class=card><h2>SQL playground</h2><p>Use SQLite syntax. Write each query, predict the rows, then compare with the solution.</p><details><summary>Sample tables and setup script</summary><pre>'+schema+'\n\n'+sqlSetup+'</pre></details></div>'+group('Select, filter and sort',all.slice(34,39))+group('Aggregates and grouping',all.slice(39,42))+group('Joins and subqueries',all.slice(42,47))+group('Window functions',all.slice(47))
-if(page==6){let pending=all.filter(i=>item(i).review&&(item(i).round||0)<3).sort((a,b)=>due(a)-due(b));html='<div class=card><h2>Weak topics</h2><p>Flag questions during practice. Try them again without opening the hint.</p>'+rows(all.filter(i=>item(i).weak))+'</div><div class=card><h2>Spaced revision</h2><p>Review 1, 3 and 7 days after completion. Mark each review after solving again.</p>'+pending.map(i=>task(i)+'<div class=split><small>'+(due(i)<=Date.now()?'Due now':new Date(due(i)).toLocaleDateString())+'</small><button class=link onclick="item('+i+').round=(item('+i+').round||0)+1;save();render()">Mark reviewed</button></div>').join('')+(!pending.length?'No scheduled reviews yet.':'')+'</div>'}
+if(page==6){let pending=all.filter(i=>item(i).review&&(item(i).round||0)<3).sort((a,b)=>due(a)-due(b));html='<div class=card><h2>Weak topics</h2><p>Flag questions during practice. Try them again without opening the hint.</p>'+rows(all.filter(i=>item(i).weak))+'</div><div class=card><h2>Spaced revision</h2><p>Review 1, 3 and 7 days after completion. Mark each review after solving again.</p>'+pending.map(i=>task(i)+'<div class=split><small>'+(due(i)<=Date.now()?'Due now':new Date(due(i)).toLocaleDateString())+'</small><button class=link onclick="item('+i+').round=(item('+i+').round||0)+1;save();queueItemSync('+i+');render()">Mark reviewed</button></div>').join('')+(!pending.length?'No scheduled reviews yet.':'')+'</div>'}
 if(page==7)html='<div class=card><h2>Learn from mistakes</h2><p>Record the failing input, why it failed and how you fixed it inside each question.</p>'+all.filter(i=>item(i).note).map(i=>task(i)+'<pre>'+esc(item(i).note)+'</pre>').join('')+'<button class=link onclick="go(3)">Browse questions</button></div>'
-app.innerHTML='<header><h1>'+pages[page]+'</h1><div class=meta>'+icon(1)+new Date().toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',year:'numeric'})+'<div class=pwrap><button type=button class=avatar-btn aria-label="Account menu" aria-expanded="'+menuOpen+'" onclick="toggleMenu(event)">'+avatarHtml(currentUser)+'</button>'+profileMenuHtml()+'</div></div></header>'+html}
+app.innerHTML='<header><h1>'+pages[page]+'</h1><div class=meta>'+syncBadgeHtml()+icon(1)+new Date().toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',year:'numeric'})+'<div class=pwrap><button type=button class=avatar-btn aria-label="Account menu" aria-expanded="'+menuOpen+'" onclick="toggleMenu(event)">'+avatarHtml(currentUser)+'</button>'+profileMenuHtml()+'</div></div></header>'+html}
 const due=i=>item(i).review+[1,3,7][item(i).round||0]*86400000
 const sqlSetup="CREATE TABLE Employees(id INTEGER,name TEXT,dept INTEGER,pay INTEGER);\nINSERT INTO Employees VALUES (1,'Ana',10,500),(2,'Ravi',20,700),(3,'Mia',10,600),(4,'Dev',NULL,700);\nCREATE TABLE Teams(id INTEGER,title TEXT);\nINSERT INTO Teams VALUES (10,'Data'),(20,'Web'),(30,'QA');"
 function modal(name,body){box.innerHTML='<div class=split><h2>'+name+'</h2><button class=close aria-label=Close onclick="box.close()">×</button></div>'+body;if(!box.open)box.showModal();box.scrollTop=0}
 box.addEventListener('close',()=>{delete box.dataset.modal})
-function edit(i,k,v){item(i)[k]=v;save()}
+function edit(i,k,v){item(i)[k]=v;save();queueItemSync(i)}
 function lcLink(i){
 let lc=typeof LC!=='undefined'&&LC[i]
 if(!lc)return''
@@ -417,9 +544,21 @@ ${lcLink(i)}
 <div class=split><button class=primary onclick="status(${i},2,${d});box.close()">Mark completed</button><button class=link onclick="box.close()">Save & close</button></div>`)}
 async function copyAttempt(btn){let a=$('#attempt');a.select();try{await navigator.clipboard.writeText(a.value);btn.textContent='Copied'}catch{btn.textContent='Selected · press Ctrl+C'}}
 box.onclose=render
-function settings(){delete box.dataset.modal;modal('Settings','<p>Signed in as <b>'+esc(currentUser?.name||'')+'</b> ('+esc(currentUser?.email||'')+'). Progress and code stay in this browser. Export a backup before switching devices or clearing browser data.</p><div class=row><button class=primary onclick="backup()">Export progress</button><button class=link onclick="openProfile(\'profile\')">Edit profile</button><button class=link onclick="logout()">Log out</button></div><label>Restore backup<input type=file accept=".json" onchange="restore(this)"></label><p>Starting again clears this account’s progress in this browser.</p><button class=link onclick="if(confirm(\'Clear all progress, notes and drafts?\')){db={items:{},checks:{}};box.close();go(0,0)}">Restart plan</button>')}
+function settings(){
+delete box.dataset.modal
+let msg=cloudOn()?'Signed in as <b>'+esc(currentUser?.name||'')+'</b> ('+esc(currentUser?.email||'')+'). Progress syncs permanently to Supabase with a local offline backup.':'Signed in as <b>'+esc(currentUser?.name||'')+'</b> ('+esc(currentUser?.email||'')+'). Progress and code stay in this browser. Export a backup before switching devices or clearing browser data.'
+modal('Settings','<p>'+msg+'</p><div class="row wrap"><button class=primary onclick="backup()">Export progress</button>'+(cloudOn()?'<button class=btn-soft onclick="retryCloudSync()">Sync now</button>':'')+'<button class=link onclick="openProfile(\'profile\')">Edit profile</button><button class=link onclick="logout()">Log out</button></div><label>Restore backup<input type=file accept=".json" onchange="restore(this)"></label><p>Starting again clears this account’s progress'+(cloudOn()?' in Supabase and this browser':' in this browser')+'.</p><button class=link onclick="restartPlan()">Restart plan</button>')
+}
+async function restartPlan(){
+if(!confirm('Clear all progress, notes and drafts?'))return
+if(cloudOn()&&currentUser?.uid){
+try{setSyncState('saving');await PPSupabase.deleteAllProgress(currentUser.uid);setSyncState('saved')}
+catch(err){setSyncState('error',PPSupabase.friendlyError(err));return toast('Could not clear cloud progress')}
+}
+db={items:{},checks:{},day:0};save();box.close();go(0,0)
+}
 function backup(){let url=URL.createObjectURL(new Blob([JSON.stringify(db)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='PrepPath.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
-async function restore(el){if(!el.files||!el.files[0])return;try{let b=JSON.parse(await el.files[0].text());if(!b||!b.items||typeof b.items!=='object'||Array.isArray(b.items)||!b.checks||typeof b.checks!=='object'||Array.isArray(b.checks)||!Number.isInteger(b.day??0)||!plan[b.day??0]||Object.values(b.items).some(x=>!x||![0,1,2].includes(x.s)))throw Error();if(confirm('Replace current progress with this backup?')){db=b;box.close();go(0,b.day??0)}}catch{alert('Choose a valid PrepPath backup.')}finally{el.value=''}}
+async function restore(el){if(!el.files||!el.files[0])return;try{let b=JSON.parse(await el.files[0].text());if(!b||!b.items||typeof b.items!=='object'||Array.isArray(b.items)||!b.checks||typeof b.checks!=='object'||Array.isArray(b.checks)||!Number.isInteger(b.day??0)||!plan[b.day??0]||Object.values(b.items).some(x=>!x||![0,1,2].includes(x.s)))throw Error();if(confirm('Replace current progress with this backup?')){db=b;save();if(cloudOn()&&currentUser?.uid){try{setSyncState('saving');await PPSupabase.saveFullSnapshot(currentUser.uid,b);setSyncState('saved');toast('Backup restored & synced to Supabase')}catch(err){setSyncState('error',PPSupabase.friendlyError(err));toast('Restored locally — sync failed, click Retry')}}box.close();go(0,b.day??0)}}catch{alert('Choose a valid PrepPath backup.')}finally{el.value=''}}
 async function clearLegacyAccountsOnce(){
 const FLAG='preppath_cleared_v1'
 try{
@@ -441,21 +580,29 @@ localStorage.setItem(FLAG,'1')
 }
 async function boot(){
 if(cloudOn()){
+renderAuth('login','',{},true)
 try{
-let resolved=false
-await PPCloud.onAuthChange(async user=>{
-if(user){
-resolved=true
-let profile=null
-try{profile=await PPCloud.loadProfile(user.uid)}catch{}
-await enterCloudSession(user.uid,user.email,profile)
-}else if(!resolved){
-resolved=true
-renderAuth()
-}
+let session=await PPSupabase.getSession()
+if(!_authSub){
+let sub=await PPSupabase.onAuthStateChange(async(event,sess)=>{
+if(event==='PASSWORD_RECOVERY')return renderAuth('recovery')
+if(event==='SIGNED_IN'&&sess?.user&&!_bootDone){_bootDone=true;return await enterCloudSession(sess.user.id,sess.user.email)}
+if(event==='SIGNED_OUT'&&currentUser){currentUser=null;applyAppearance(null);renderAuth('login')}
 })
+_authSub=sub?.data?.subscription||true
+}
+if(session?.user){
+_bootDone=true
+await enterCloudSession(session.user.id,session.user.email)
+}else{
+_bootDone=true
+renderAuth('login')
+}
 return
-}catch{}
+}catch(err){
+_bootDone=true
+return renderAuth('login',PPSupabase.friendlyError(err))
+}
 }
 await clearLegacyAccountsOnce()
 try{await hydrateFromIDB()}catch{}
