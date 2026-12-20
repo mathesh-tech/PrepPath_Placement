@@ -83,13 +83,14 @@
     const msg = String(err?.message || err || '');
     const lower = msg.toLowerCase();
     if (lower.includes('invalid login credentials')) return 'Incorrect email or password. Please try again.';
-    if (lower.includes('email not confirmed')) return 'Please verify your email address before logging in.';
-    if (lower.includes('signups not allowed') || lower.includes('signup is disabled')) return 'Public signup is disabled. Please sign in with your owner account.';
+    if (lower.includes('user already registered') || lower.includes('already exists')) return 'An account with this email already exists. Try logging in.';
+    if (lower.includes('email not confirmed')) return 'Please verify your email address before logging in. Check your inbox (or resend verification below).';
+    if (lower.includes('signups not allowed') || lower.includes('signup is disabled')) return 'Student registration is currently disabled in Supabase Auth settings.';
     if (lower.includes('rate limit') || lower.includes('too many requests')) return 'Too many attempts. Please wait a moment and try again.';
     if (lower.includes('network') || lower.includes('fetch')) return 'Network error. Check your internet connection and retry.';
     if (lower.includes('password should be at least')) return 'Password must be at least 6 characters.';
-    if (lower.includes('relation') && lower.includes('does not exist')) return 'Database tables are not set up yet. Run supabase/schema.sql in the Supabase SQL Editor.';
-    if (lower.includes('row-level security') || lower.includes('permission denied')) return 'Access denied by database security policy. Confirm you are signed in as the owner.';
+    if (lower.includes('relation') && lower.includes('does not exist')) return 'Database tables are not set up yet. Run supabase/multi_user_migration.sql in the Supabase SQL Editor.';
+    if (lower.includes('row-level security') || lower.includes('permission denied')) return 'Access denied by database security policy.';
     return msg || 'Could not reach Supabase. Please try again.';
   }
 
@@ -109,6 +110,32 @@
     async onAuthStateChange(cb) {
       const sb = await init();
       return sb.auth.onAuthStateChange((event, session) => cb(event, session));
+    },
+
+    async signUp(name, email, password) {
+      const sb = await init();
+      const redirectTo = globalThis.location?.origin ? globalThis.location.origin + globalThis.location.pathname : undefined;
+      const { data, error } = await sb.auth.signUp({
+        email,
+        password,
+        options: {
+          data: { name: String(name || '').trim().slice(0, 120) },
+          ...(redirectTo ? { emailRedirectTo: redirectTo } : {})
+        }
+      });
+      assertConfirmed(error);
+      return data;
+    },
+
+    async resendVerification(email) {
+      const sb = await init();
+      const redirectTo = globalThis.location?.origin ? globalThis.location.origin + globalThis.location.pathname : undefined;
+      const { error } = await sb.auth.resend({
+        type: 'signup',
+        email,
+        options: redirectTo ? { emailRedirectTo: redirectTo } : undefined
+      });
+      assertConfirmed(error);
     },
 
     async signIn(email, password) {

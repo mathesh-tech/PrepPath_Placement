@@ -297,14 +297,16 @@ render();toast('Profile saved');box.close()
 function readJSON(k,fallback){try{let v=JSON.parse(localStorage.getItem(k)||'null');return v&&typeof v==='object'?v:fallback}catch{return fallback}}
 function users(){return readJSON(USERS_KEY,{})}
 let currentUser=null,db={items:{},checks:{}},day=0,page=0,filter='',search='',authMode='login'
-function loadDb(email){
-let saved=readJSON(dataKey(email),null)
-if(!saved&&email===Object.keys(users())[0])saved=readJSON('preppath',null)
+const uidDataKey=uid=>'preppath_data_uid_'+uid
+function activeDataKey(u=currentUser){return u?.uid?uidDataKey(u.uid):dataKey(u?.email||'')}
+function loadDb(email,uid=''){
+let saved=uid?readJSON(uidDataKey(uid),null):null
+if(!saved&&!uid)saved=readJSON(dataKey(email),null)
 db=saved&&saved.items&&typeof saved.items==='object'&&!Array.isArray(saved.items)&&saved.checks&&typeof saved.checks==='object'&&!Array.isArray(saved.checks)?saved:{items:{},checks:{}}
 day=Number.isInteger(db.day)&&db.day>=0&&db.day<plan.length?db.day:0
 }
 function item(i){return db.items[i]??={s:0}}
-function save(){if(!currentUser)return;persistSet(dataKey(currentUser.email),JSON.stringify(db))}
+function save(){if(!currentUser)return;persistSet(activeDataKey(currentUser),JSON.stringify(db))}
 function nameFromEmail(email){
 let raw=String(email||'').split('@')[0].replace(/[._-]+/g,' ').trim()
 return raw?raw.replace(/\b\w/g,c=>c.toUpperCase()):'User'
@@ -326,27 +328,38 @@ function goForgot(){
 let em=authBox.querySelector('input[name=email]')?.value||''
 renderAuth('forgot','',{email:em.trim()})
 }
+async function resendVerify(email){
+email=String(email||'').trim().toLowerCase()
+if(!email)return renderAuth('login','Enter your email address first.')
+renderAuth('login','',{email},true)
+try{
+await PPSupabase.resendVerification(email)
+renderAuth('login','',{email,ok:'Verification email sent! Please check your inbox and spam folder.'})
+}catch(err){
+renderAuth('login',PPSupabase.friendlyError(err),{email,showResend:true})
+}
+}
 function renderAuth(mode='login',err='',prefill={},loading=false){
 let cloud=cloudOn()
-if(cloud&&mode==='signup')mode='login'
 authMode=mode;authBox.hidden=false;sidebar.hidden=true;shell.hidden=true
 let signup=mode==='signup',forgot=mode==='forgot',recover=mode==='recovery'
 let heading=recover?'Set new password':forgot?'Reset password':signup?'Create your account':'Welcome back'
-let sub=recover?'Enter a new password for your owner account.':forgot?(cloud?'Enter your owner email to receive a password reset link.':'Enter your email and set a new password.'):signup?'Sign up to start your 90-day plan.':(cloud?'Sign in with your owner account to sync across devices.':'Log in to continue where you left off.')
-let btnText=loading?'Please wait…':recover?'Update password':forgot?(cloud?'Send reset link':'Update password & log in'):signup?'Create account & enter':'Log in'
-let footText=cloud?'Owner-only access · Synced securely with Supabase.':'Accounts and progress are stored locally in this browser.'
-let showTabs=!cloud&&!recover
-let noteHtml=recover?'<button type=button onclick="renderAuth(\'login\')">Back to Log in</button>':forgot?'Remembered your password? <button type=button onclick="renderAuth(\'login\')">Back to Log in</button>':cloud?'Private owner workspace · Public registration disabled':signup?'Already have an account? <button type=button onclick="renderAuth(\'login\')">Log in</button>':'New to PrepPath? <button type=button onclick="renderAuth(\'signup\')">Create an account</button>'
+let sub=recover?'Enter a new password for your account.':forgot?(cloud?'Enter your email to receive a password reset link.':'Enter your email and set a new password.'):signup?'Sign up to start your 90-day plan.':(cloud?'Log in to access your personal progress across all devices.':'Log in to continue where you left off.')
+let btnText=loading?'Please wait…':recover?'Update password':forgot?(cloud?'Send reset link':'Update password & log in'):signup?'Create account':'Log in'
+let footText=cloud?'Individual student accounts · Synced securely with Supabase.':'Accounts and progress are stored locally in this browser.'
+let showTabs=!recover
+let noteHtml=recover?'<button type=button onclick="renderAuth(\'login\')">Back to Log in</button>':forgot?'Remembered your password? <button type=button onclick="renderAuth(\'login\')">Back to Log in</button>':signup?'Already have an account? <button type=button onclick="renderAuth(\'login\')">Log in</button>':'New to PrepPath? <button type=button onclick="renderAuth(\'signup\')">Create an account</button>'
+let resendBtn=(cloud&&(prefill.showResend||String(err||'').toLowerCase().includes('verify your email')))?' <button type=button class=link style="display:inline;margin-left:6px" onclick="resendVerify(\''+esc(prefill.email||'').replaceAll("'","&#39;")+'\')">Resend verification</button>':''
 authBox.innerHTML=`<div class=auth-art><div class=logo><svg viewBox="0 0 36 36"><rect width="36" height="36" rx="10" fill="#00795c"/><path d="M7 24L16 10H22L13 24ZM17 24L24 13L30 24Z" fill="white"/></svg>PrepPath</div><div class=auth-copy><div class=label>90-day placement roadmap</div><h1>Build consistency in Java, DSA &amp; SQL</h1><p>Track daily checklists, save code drafts, log mistakes and revisit weak topics in one calm workspace.</p></div><img src=hills.svg alt=""></div>
 <div class=auth-panel><div class=auth-card>${showTabs?`<div class=auth-tabs><button type=button class="${mode==='login'?'active':''}" onclick="renderAuth('login')">Log in</button><button type=button class="${signup?'active':''}" onclick="renderAuth('signup')">Sign up</button></div>`:''}
 <h2>${heading}</h2><p class=sub>${sub}</p>
-<form onsubmit="submitAuth(event,'${mode}')" autocomplete=off>${signup?`<label>Full name<input name=name type=text placeholder="Your name" required autocomplete=off value="${esc(prefill.name||'')}"></label>`:''}
+<form onsubmit="submitAuth(event,'${mode}')" autocomplete=off>${signup?`<label>Full name<input name=name type=text placeholder="Your name" required autocomplete=name value="${esc(prefill.name||'')}"></label>`:''}
 ${recover?'':`<label>Email<input name=email type=email placeholder="you@example.com" required autocomplete=email value="${esc(prefill.email||'')}"></label>`}
 ${forgot&&cloud?'':`<label>${forgot||recover?'New password':'Password'}<input name=password type=password placeholder="${signup||forgot||recover?'At least 6 characters':'Enter password'}" required autocomplete="${signup||forgot||recover?'new-password':'current-password'}" value=""></label>`}
 ${mode==='login'?'<div style="text-align:right;margin-top:6px"><button type=button class=link style="font-size:13px" onclick="goForgot()">Forgot password?</button></div>':''}
 ${signup||recover||(forgot&&!cloud)?`<label>${forgot||recover?'Confirm new password':'Confirm password'}<input name=confirm type=password placeholder="${forgot||recover?'Re-enter new password':'Re-enter password'}" required autocomplete=new-password value=""></label>`:''}
-${err?`<div class=auth-err role=alert>${esc(err)}${prefill.showSignupBtn&&!cloud?` <button type=button class=link style="display:inline;margin-left:6px" onclick="renderAuth('signup','',{email:'${esc(prefill.email||'').replaceAll("'","&#39;")}'})">Sign up</button>`:''}</div>`:''}
-${prefill.ok?`<div class=auth-ok role=status>${esc(prefill.ok)}</div>`:''}
+${err?`<div class=auth-err role=alert>${esc(err)}${prefill.showSignupBtn&&!cloud?` <button type=button class=link style="display:inline;margin-left:6px" onclick="renderAuth('signup','',{email:'${esc(prefill.email||'').replaceAll("'","&#39;")}'})">Sign up</button>`:''}${resendBtn}</div>`:''}
+${prefill.ok?`<div class=auth-ok role=status>${esc(prefill.ok)}${prefill.showResend?resendBtn:''}</div>`:''}
 <button type=submit class=primary ${loading?'disabled':''}>${btnText}</button></form>
 <p class=auth-note>${noteHtml}</p>
 <p class=auth-foot>${footText}</p></div></div>`
@@ -354,10 +367,21 @@ ${prefill.ok?`<div class=auth-ok role=status>${esc(prefill.ok)}</div>`:''}
 async function enterCloudSession(uid,email){
 email=String(email||'').trim().toLowerCase()
 await hydrateFromIDB()
+// Clear any previous user's in-memory state/queues to prevent cross-account leakage
+clearTimeout(_cloudSaveTimer)
+_dirtyDay=false;_dirtyItems.clear();_dirtyChecks.clear()
+db={items:{},checks:{}};day=0;page=0
 let allUsers=users()
-let localProfile=allUsers[email]||{}
-let localDb=readJSON(dataKey(email),null)
-if(!localDb)localDb=readJSON('preppath',null)
+let localProfile=(allUsers[email]&&(!allUsers[email].uid||allUsers[email].uid===uid))?allUsers[email]:{}
+// Strictly isolate local cache by authenticated user ID (uid).
+// Only migrate email-keyed legacy cache if no other uid already claimed it.
+let localDb=readJSON(uidDataKey(uid),null)
+let claimKey='preppath_migrated_email_'+email
+let claimedBy=localStorage.getItem(claimKey)
+if(!localDb&&(!claimedBy||claimedBy===uid)){
+let emailLegacy=readJSON(dataKey(email),null)
+if(emailLegacy){localDb=emailLegacy;try{localStorage.setItem(claimKey,uid)}catch{}}
+}
 let cloudProfile=null,cloudProgress={day:0,items:{},checks:{},hasCloudData:false}
 try{
 [cloudProfile,cloudProgress]=await Promise.all([
@@ -365,22 +389,22 @@ PPSupabase.loadProfile(uid,email),
 PPSupabase.loadAllProgress(uid)
 ])
 }catch(err){
-// Fall back to local cache if offline; surface error badge so user can retry
 setSyncState('error',PPSupabase.friendlyError(err))
 let merged={...localProfile,uid,email,name:(localProfile.name||nameFromEmail(email))}
 allUsers[email]=merged
 persistSet(USERS_KEY,JSON.stringify(allUsers))
-enterApp(email)
-toast('Offline mode — showing cached progress')
+enterApp(email,uid)
+toast('Offline mode — showing your cached progress')
 return
 }
-// Safely migrate localStorage data ONLY when cloud has no records yet (never overwrites cloud with empty local data)
+// Safely migrate ONLY this user's localStorage data when cloud has no records yet
 try{
 let mig=await PPSupabase.migrateLocalIfNeeded(uid,email,localProfile,localDb,{profile:cloudProfile,progress:cloudProgress})
 if(mig.migratedProfile)cloudProfile=await PPSupabase.loadProfile(uid,email)
 if(mig.migratedProgress){
 cloudProgress=await PPSupabase.loadAllProgress(uid)
-toast('Local progress migrated to Supabase')
+try{localStorage.setItem(claimKey,uid)}catch{}
+toast('Your local progress migrated to Supabase')
 }
 }catch(err){
 setSyncState('error',PPSupabase.friendlyError(err))
@@ -388,11 +412,10 @@ setSyncState('error',PPSupabase.friendlyError(err))
 let merged={...localProfile,...(cloudProfile||{}),uid,email,name:(cloudProfile?.name||localProfile.name||nameFromEmail(email))}
 allUsers[email]=merged
 persistSet(USERS_KEY,JSON.stringify(allUsers))
-if(cloudProgress.hasCloudData){
-persistSet(dataKey(email),JSON.stringify({day:cloudProgress.day,items:cloudProgress.items,checks:cloudProgress.checks}))
-}
+let finalDb=cloudProgress.hasCloudData?{day:cloudProgress.day,items:cloudProgress.items,checks:cloudProgress.checks}:{day:0,items:{},checks:{}}
+persistSet(uidDataKey(uid),JSON.stringify(finalDb))
 setSyncState('saved')
-enterApp(email)
+enterApp(email,uid)
 }
 async function submitAuth(e,mode='login'){
 e.preventDefault()
@@ -412,7 +435,7 @@ return renderAuth('login','',{ok:'Password updated. You can now log in.'})
 return renderAuth('recovery',PPSupabase.friendlyError(err))
 }
 }
-if(!email||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return renderAuth(mode,'Enter a valid email address.',{email})
+if(!email||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return renderAuth(mode,'Enter a valid email address.',{name,email})
 if(mode==='forgot'){
 renderAuth('forgot','',{email},true)
 try{
@@ -420,6 +443,21 @@ await PPSupabase.resetPassword(email)
 return renderAuth('login','',{email,ok:'Password reset email sent. Check your inbox.'})
 }catch(err){
 return renderAuth('forgot',PPSupabase.friendlyError(err),{email})
+}
+}
+if(mode==='signup'){
+if(name.length<2)return renderAuth('signup','Please enter your full name.',{name,email})
+if(pw.length<6)return renderAuth('signup','Password must be at least 6 characters.',{name,email})
+if(pw!==confirmPw)return renderAuth('signup','Passwords do not match.',{name,email})
+renderAuth('signup','',{name,email},true)
+try{
+let data=await PPSupabase.signUp(name,email,pw)
+if(data?.session?.user){
+return await enterCloudSession(data.session.user.id,data.session.user.email||email)
+}
+return renderAuth('login','',{email,showResend:true,ok:'Account created! Please check your email to verify your account before logging in.'})
+}catch(err){
+return renderAuth('signup',PPSupabase.friendlyError(err),{name,email})
 }
 }
 if(!pw)return renderAuth('login','Enter your password.',{email})
@@ -470,13 +508,13 @@ if(hash!==u.hash&&djb2(u.salt+':'+pw)!==u.hash)return renderAuth(mode,'Incorrect
 enterApp(email)
 }
 }
-function enterApp(email){
+function enterApp(email,uid=''){
 email=String(email||'').trim().toLowerCase()
 let u=users()[email]
 if(!u)return renderAuth()
 currentUser=u;persistSet(SESSION_KEY,email)
 applyAppearance(u)
-loadDb(email);page=0;filter=search='';menuOpen=false
+loadDb(email,uid||u.uid||'');page=0;filter=search='';menuOpen=false
 authBox.hidden=true;sidebar.hidden=false;shell.hidden=false
 render();scrollTo(0,0)
 }
@@ -485,7 +523,7 @@ if(box.open)box.close()
 if(cloudOn()){try{await PPSupabase.signOut()}catch{}}
 clearTimeout(_cloudSaveTimer)
 _dirtyDay=false;_dirtyItems.clear();_dirtyChecks.clear()
-currentUser=null;menuOpen=false;persistRemove(SESSION_KEY)
+currentUser=null;db={items:{},checks:{}};day=0;page=0;menuOpen=false;persistRemove(SESSION_KEY)
 applyAppearance(null)
 renderAuth()
 }
@@ -500,7 +538,7 @@ return '<article class=task>'+(d>=0?'<input type=checkbox aria-label="Complete '
 const rows=ids=>ids.map(i=>task(i)).join(''),all=Q.map((_,i)=>i)
 function dashboard(){
 let week=Math.floor(day/7),ids=plan[day],n=all.filter(i=>item(i).s==2).length,p=n/Q.length*100,m=all.filter(i=>item(i).s==1).length
-return `<div class=hero><img src=hills.svg alt=""><section><div class=label>Day ${String(day+1).padStart(2,'0')} of 90 &nbsp; · &nbsp; Month ${1+Math.floor(day/30)}</div><h2>${title(day)}</h2><div class=meta>${icon(2)} ${ids.length} questions &nbsp; · &nbsp; ${icon(8)} ${ids.length*30} min</div><button class=primary onclick="openQ(${ids.find(i=>!checked(day,i))??ids[0]},day)">${icon(3)} ${full(day)?'Review':count(day)?'Continue':'Start'} practice</button></section></div>
+return `<div class=hero><img src=hills.svg alt=""><section><div class=label>${esc(currentUser?.name||'Student')} &nbsp; · &nbsp; Day ${String(day+1).padStart(2,'0')} of 90 &nbsp; · &nbsp; Month ${1+Math.floor(day/30)}</div><h2>${title(day)}</h2><div class=meta>${icon(2)} ${ids.length} questions &nbsp; · &nbsp; ${icon(8)} ${ids.length*30} min</div><button class=primary onclick="openQ(${ids.find(i=>!checked(day,i))??ids[0]},day)">${icon(3)} ${full(day)?'Review':count(day)?'Continue':'Start'} practice</button></section></div>
 <div class=card><div class=split><div class=row><h2>Week ${week+1}</h2><button aria-label="Previous week" class=square onclick="go(0,${week*7-7})" ${!week?'disabled':''}>${icon(9)}</button><button aria-label="Next week" class=square onclick="go(0,${week*7+7})" ${week==12?'disabled':''}>${icon(10)}</button></div><button class=link onclick="go(1)">View full plan</button></div><div class=week>${plan.map((_,d)=>Math.floor(d/7)==week?'<button class="'+(day==d?'chosen':'')+'" onclick="go(0,'+d+')">'+(full(d)?'✓':'<i class=circle></i>')+' Day '+(d+1)+'</button>':'').join('')}</div></div>
 <div class=grid><div class=card><div class=split><h2>${day===0?"Day 1":'Day '+(day+1)} checklist</h2><span class=pill>${count(day)} / ${ids.length} done</span></div><p class=sub>${phase(day)} · ${['Trace the sample before coding.','Add a boundary case and explain your fix.','Try each problem in 30 minutes without hints.'][Math.floor(day/30)]}</p>${ids.map(i=>task(i,day)).join('')}${full(day)&&day<89?'<button class=primary onclick="go(0,day+1)">Next day</button>':''}</div>
 <div class=card><h2>Overall progress</h2><div class=ring style="background:conic-gradient(var(--accent) ${p}%,#f6b64e 0 ${p+m/Q.length*100}%,var(--border) 0)"><div><b>${Math.round(p)}%</b><small>Completed</small></div></div>${[2,1,0].map(j=>'<div class="split stat"><span><i style="background:'+(j===2?'var(--accent)':j===0?'var(--border)':colors[j])+'"></i>'+statuses[j]+'</span><b>'+[Q.length-n-m,m,n][j]+'</b></div>').join('')}</div></div>`}
