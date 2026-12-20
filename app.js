@@ -98,6 +98,17 @@ if(k==='website')return 'https://'+v
 let base=SOCIALS.find(s=>s[0]===k)?.[3]||''
 return base+encodeURIComponent(v.replace(/^@/,''))
 }
+const cloudOn=()=>Boolean(globalThis.PPCloud?.enabled)
+let _cloudSaveTimer=null
+function syncProfileToCloud(patch){
+if(!cloudOn()||!currentUser?.uid)return
+PPCloud.saveProfile(currentUser.uid,patch).catch(()=>{})
+}
+function syncProgressToCloud(){
+if(!cloudOn()||!currentUser?.uid)return
+clearTimeout(_cloudSaveTimer)
+_cloudSaveTimer=setTimeout(()=>PPCloud.saveProgress(currentUser.uid,db).catch(()=>{}),350)
+}
 function updateUser(patch){
 if(!currentUser)return
 let allU=users(),email=currentUser.email
@@ -105,6 +116,7 @@ allU[email]={...(allU[email]||currentUser),...patch}
 currentUser=allU[email]
 persistSet(USERS_KEY,JSON.stringify(allU))
 applyAppearance(currentUser)
+syncProfileToCloud(patch)
 }
 function toast(msg){
 let el=document.createElement('div');el.className='toast';el.textContent=msg;document.body.append(el)
@@ -213,7 +225,7 @@ db=saved&&saved.items&&typeof saved.items==='object'&&!Array.isArray(saved.items
 day=Number.isInteger(db.day)&&db.day>=0&&db.day<plan.length?db.day:0
 }
 function item(i){return db.items[i]??={s:0}}
-function save(){if(!currentUser)return;persistSet(dataKey(currentUser.email),JSON.stringify(db))}
+function save(){if(!currentUser)return;persistSet(dataKey(currentUser.email),JSON.stringify(db));syncProgressToCloud()}
 function nameFromEmail(email){
 let raw=String(email||'').split('@')[0].replace(/[._-]+/g,' ').trim()
 return raw?raw.replace(/\b\w/g,c=>c.toUpperCase()):'User'
@@ -237,27 +249,64 @@ renderAuth('forgot','',{email:em.trim()})
 }
 function renderAuth(mode='login',err='',prefill={}){
 authMode=mode;authBox.hidden=false;sidebar.hidden=true;shell.hidden=true
-let signup=mode==='signup',forgot=mode==='forgot'
+let signup=mode==='signup',forgot=mode==='forgot',cloud=cloudOn()
 let heading=forgot?'Reset password':signup?'Create your account':'Welcome back'
-let sub=forgot?'Enter your email and set a new password.':signup?'Sign up to start your 90-day plan.':'Log in to continue where you left off.'
-let btnText=forgot?'Update password & log in':signup?'Create account & enter':'Log in'
+let sub=forgot?(cloud?'Enter your email to receive a password reset link.':'Enter your email and set a new password.'):signup?'Sign up to start your 90-day plan.':'Log in to continue where you left off.'
+let btnText=forgot?(cloud?'Send reset link':'Update password & log in'):signup?'Create account & enter':'Log in'
+let footText=cloud?'Accounts and progress sync across all your devices.':'Accounts and progress are stored locally in this browser.'
 authBox.innerHTML=`<div class=auth-art><div class=logo><svg viewBox="0 0 36 36"><rect width="36" height="36" rx="10" fill="#00795c"/><path d="M7 24L16 10H22L13 24ZM17 24L24 13L30 24Z" fill="white"/></svg>PrepPath</div><div class=auth-copy><div class=label>90-day placement roadmap</div><h1>Build consistency in Java, DSA &amp; SQL</h1><p>Track daily checklists, save code drafts, log mistakes and revisit weak topics in one calm workspace.</p></div><img src=hills.svg alt=""></div>
 <div class=auth-panel><div class=auth-card><div class=auth-tabs><button type=button class="${mode==='login'?'active':''}" onclick="renderAuth('login')">Log in</button><button type=button class="${signup?'active':''}" onclick="renderAuth('signup')">Sign up</button></div>
 <h2>${heading}</h2><p class=sub>${sub}</p>
 <form onsubmit="submitAuth(event,'${mode}')" autocomplete=off>${signup?`<label>Full name<input name=name type=text placeholder="Your name" required autocomplete=off value="${esc(prefill.name||'')}"></label>`:''}
 <label>Email<input name=email type=email placeholder="you@example.com" required autocomplete=off value="${esc(prefill.email||'')}"></label>
-<label>${forgot?'New password':'Password'}<input name=password type=password placeholder="${signup||forgot?'At least 6 characters':'Enter password'}" required autocomplete=new-password value=""></label>
+${forgot&&cloud?'':`<label>${forgot?'New password':'Password'}<input name=password type=password placeholder="${signup||forgot?'At least 6 characters':'Enter password'}" required autocomplete=new-password value=""></label>`}
 ${mode==='login'?'<div style="text-align:right;margin-top:6px"><button type=button class=link style="font-size:13px" onclick="goForgot()">Forgot password?</button></div>':''}
-${signup||forgot?`<label>${forgot?'Confirm new password':'Confirm password'}<input name=confirm type=password placeholder="${forgot?'Re-enter new password':'Re-enter password'}" required autocomplete=new-password value=""></label>`:''}
+${signup||(forgot&&!cloud)?`<label>${forgot?'Confirm new password':'Confirm password'}<input name=confirm type=password placeholder="${forgot?'Re-enter new password':'Re-enter password'}" required autocomplete=new-password value=""></label>`:''}
 ${err?`<div class=auth-err role=alert>${esc(err)}${prefill.showSignupBtn?` <button type=button class=link style="display:inline;margin-left:6px" onclick="renderAuth('signup','',{email:'${esc(prefill.email||'').replaceAll("'","&#39;")}'})">Sign up</button>`:''}</div>`:''}
 <button type=submit class=primary>${btnText}</button></form>
 <p class=auth-note>${forgot?'Remembered your password? <button type=button onclick="renderAuth(\'login\')">Back to Log in</button>':signup?'Already have an account? <button type=button onclick="renderAuth(\'login\')">Log in</button>':'New to PrepPath? <button type=button onclick="renderAuth(\'signup\')">Create an account</button>'}</p>
-<p class=auth-foot>Accounts and progress are stored locally in this browser.</p></div></div>`
+<p class=auth-foot>${footText}</p></div></div>`
+}
+async function enterCloudSession(uid,email,profile){
+email=String(email||'').trim().toLowerCase()
+let allUsers=users()
+let local=allUsers[email]||{}
+let merged={...local,...(profile||{}),uid,email,name:(profile?.name||local.name||nameFromEmail(email))}
+allUsers[email]=merged
+persistSet(USERS_KEY,JSON.stringify(allUsers))
+let cloudDb=null
+try{cloudDb=await PPCloud.loadProgress(uid)}catch{}
+if(cloudDb&&cloudDb.items&&typeof cloudDb.items==='object'&&!Array.isArray(cloudDb.items)&&cloudDb.checks&&typeof cloudDb.checks==='object'&&!Array.isArray(cloudDb.checks)){
+persistSet(dataKey(email),JSON.stringify(cloudDb))
+}
+enterApp(email)
 }
 async function submitAuth(e,mode='login'){
 e.preventDefault()
 let fd=new FormData(e.target),name=String(fd.get('name')||'').trim(),email=String(fd.get('email')||'').trim().toLowerCase(),pw=String(fd.get('password')||''),confirmPw=String(fd.get('confirm')||'')
 if(!email||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return renderAuth(mode,'Enter a valid email address.',{name,email})
+if(cloudOn()){
+try{
+if(mode==='forgot'){
+await PPCloud.resetPassword(email)
+toast('Password reset email sent')
+return renderAuth('login','',{email})
+}
+if(!pw)return renderAuth(mode,'Enter your password.',{name,email})
+if(mode==='signup'){
+if(name.length<2)return renderAuth(mode,'Please enter your name.',{name,email})
+if(pw.length<6)return renderAuth(mode,'Password must be at least 6 characters.',{name,email})
+if(pw!==confirmPw)return renderAuth(mode,'Passwords do not match.',{name,email})
+let res=await PPCloud.signUp(name,email,pw)
+return await enterCloudSession(res.uid,email,res.profile)
+}else{
+let res=await PPCloud.signIn(email,pw)
+return await enterCloudSession(res.uid,res.email||email,res.profile)
+}
+}catch(err){
+return renderAuth(mode,PPCloud.friendlyError(err),{name,email,showSignupBtn:err?.code==='auth/user-not-found'})
+}
+}
 if(!pw)return renderAuth(mode,'Enter your password.',{name,email})
 await hydrateFromIDB()
 let allUsers=users()
@@ -308,6 +357,7 @@ render();scrollTo(0,0)
 }
 function logout(){
 if(box.open)box.close()
+if(cloudOn())PPCloud.signOut().catch(()=>{})
 currentUser=null;menuOpen=false;persistRemove(SESSION_KEY)
 applyAppearance(null)
 renderAuth()
@@ -390,6 +440,23 @@ localStorage.setItem(FLAG,'1')
 }catch{}
 }
 async function boot(){
+if(cloudOn()){
+try{
+let resolved=false
+await PPCloud.onAuthChange(async user=>{
+if(user){
+resolved=true
+let profile=null
+try{profile=await PPCloud.loadProfile(user.uid)}catch{}
+await enterCloudSession(user.uid,user.email,profile)
+}else if(!resolved){
+resolved=true
+renderAuth()
+}
+})
+return
+}catch{}
+}
 await clearLegacyAccountsOnce()
 try{await hydrateFromIDB()}catch{}
 try{navigator.storage?.persist?.()}catch{}
